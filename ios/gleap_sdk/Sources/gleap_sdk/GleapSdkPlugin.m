@@ -272,9 +272,9 @@ static void GleapInitializeWithProjectId(NSString *projectId) {
       userProperty.customData = [propertyData objectForKey:@"customData"];
     }
 
-    [Gleap identifyUserWith:call.arguments[@"userId"]
-                    andData:userProperty
-                andUserHash:call.arguments[@"userHash"]];
+    [Gleap identifyContact:call.arguments[@"userId"]
+                   andData:userProperty
+               andUserHash:call.arguments[@"userHash"]];
     result(nil);
   } else if ([@"identifyContact" isEqualToString:call.method]) {
     GleapUserProperty *userProperty = [[GleapUserProperty alloc] init];

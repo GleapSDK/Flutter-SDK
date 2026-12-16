@@ -12,6 +12,7 @@ Releases are published to [pub.dev](https://pub.dev/packages/gleap_sdk) by GitHu
      - `android/build.gradle`: `io.gleap:gleap-android-sdk`
 
      The Gleap iOS tag `X.Y.Z` must exist on GleapSDK/Gleap-iOS-SDK before this release is tagged, or Swift Package Manager apps can't resolve the package (and CocoaPods apps need it on trunk, or the `:git`/`:tag` Podfile line from the README after 2026-12-02).
+   - the versions in `README.md`: `gleap_sdk: "^X.Y.Z"` and the tag in the CocoaPods `pod 'Gleap', :git => …, :tag => 'X.Y.Z'` line
    - a `## X.Y.Z` section at the top of `CHANGELOG.md` (pub.dev shows it, and it becomes the GitHub Release notes)
 2. Merge the PR into `main`.
 3. Tag the merge commit and push the tag:

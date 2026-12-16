@@ -12,7 +12,7 @@ Checkout our [documentation](https://docs.gleap.ai/en/articles/531-flutter-sdk-s
 
 ```dart
 dependencies:
-  gleap_sdk: "^19.5.1"
+  gleap_sdk: "^19.12.0"
 ```
 
 **Inline banners**
@@ -41,21 +41,9 @@ dependencies:
 
 ```
 
-**Flutter v2 Support**
-If you are using Flutter < v3, please import the gleap_sdk as shown below:
-
-```dart
-dependencies:
-  gleap_sdk:
-    git:
-      url: git@github.com:GleapSDK/Flutter-SDK.git
-      ref: flutter-v2
-
-```
-
 **Android installation**
 
-Android should be already good to go. If theres a version conflict pls add the following to your android manifest:
+Android needs no extra setup. If there is a version conflict, add the following to your Android manifest:
 
 ```
 <manifest ... xmlns:tools="http://schemas.android.com/tools">
@@ -86,7 +74,7 @@ Set the Runner target's Minimum Deployments to 15.0 in Xcode, otherwise Xcode re
 ```ruby
 target 'Runner' do
   flutter_install_all_ios_pods File.dirname(File.realpath(__FILE__))
-  pod 'Gleap', :git => 'https://github.com/GleapSDK/Gleap-iOS-SDK.git', :tag => '19.0.0'
+  pod 'Gleap', :git => 'https://github.com/GleapSDK/Gleap-iOS-SDK.git', :tag => '19.12.0'
 end
 ```
 
