@@ -1,3 +1,16 @@
+## 19.12.0
+All Gleap SDKs now share one version number; this release follows 19.5.1.
+With the native SDKs 19.12.0 (no Dart changes needed):
+Reply buttons under a chat message's notification. A proactive chat message can carry up to three buttons, set up per message in the dashboard; a tap sends the button's text as the contact's reply and opens the conversation, opens a link, or closes the card.
+Notification cards show the whole chat message instead of two lines (a very long one ends with an ellipsis), a sender without a picture shows their initials, and a news notification shows the article's preview text under its title. The cards fit the screen in every orientation, on tablets and on foldables.
+App version on the contact: session start sends the app's version and build, so audience rules in the dashboard can target contacts by app version.
+Protected conversation files open in the app: a file from a conversation with authenticated files is downloaded with the session's file access and shown in the app (QuickLook on iOS, the viewer app or the share sheet on Android).
+Fix (iOS): a logout while a session answer was being handled could bring the user who logged out back.
+iOS: `identify` now calls the native `identifyContact` instead of the deprecated `identifyUserWith`; the behaviour is the same.
+CocoaPods: Gleap iOS SDK versions after 19.5.1 are not on CocoaPods trunk (read-only since December 2, 2026). Apps on CocoaPods add `pod 'Gleap', :git => 'https://github.com/GleapSDK/Gleap-iOS-SDK.git', :tag => '19.12.0'` to the Runner target (see README); Swift Package Manager apps need nothing.
+Updated native iOS dependency to 19.12.0
+Updated native Android dependency to 19.12.0
+
 ## 19.5.1
 Documentation only: README, package description and doc comments name the Project ID (Settings → Project → General) and sign users in with `setUserJwt`. No code changes.
 
