@@ -467,6 +467,8 @@ void main() {
       expect(request['payload'], 'user[email]=a@b.com');
     });
   });
+
+  test('never modifies the input entry', () {
     final Map<String, dynamic> input = entry(
       url: 'https://api.example.com/a?token=1',
       requestHeaders: <String, dynamic>{'Authorization': 'Bearer abc'},
