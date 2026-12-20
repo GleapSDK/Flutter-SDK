@@ -45,6 +45,11 @@ Map<String, dynamic> redact(
   return result!;
 }
 
+class _ThrowingHeaderValue {
+  @override
+  String toString() => throw StateError('unreadable header');
+}
+
 void main() {
   group('blacklist', () {
     test('always drops gleap.io and gleap.ai urls, case-insensitive', () {
@@ -75,6 +80,23 @@ void main() {
           blacklist: <String>['/secret/'],
         ),
         isNotNull,
+      );
+    });
+
+    test('matches configured blacklist entries case-insensitively', () {
+      expect(
+        GleapNetworkLogRedaction.redactEntry(
+          entry(url: 'https://api.example.com/v1/SECRET/Tokens'),
+          blacklist: <String>['secret/tokens'],
+        ),
+        isNull,
+      );
+      expect(
+        GleapNetworkLogRedaction.redactEntry(
+          entry(url: 'https://api.example.com/v1/secret/tokens'),
+          blacklist: <String>['SECRET/TOKENS'],
+        ),
+        isNull,
       );
     });
 
@@ -118,6 +140,59 @@ void main() {
       expect(result['response']['headers'], <String, dynamic>{
         'Set-Cookie': '[REDACTED]',
         'Content-Type': 'application/json',
+      });
+    });
+
+    test('masks expanded default credential and session headers', () {
+      final Map<String, dynamic> result = redact(
+        entry(
+          requestHeaders: <String, dynamic>{
+            'X-Api-Key': 'k1',
+            'Api-Key': 'k2',
+            'X-Auth-Token': 't1',
+            'X-Access-Token': 't2',
+            'X-Csrf-Token': 'c1',
+            'X-Xsrf-Token': 'c2',
+            'X-Session-Token': 's1',
+            'X-Amz-Security-Token': 'a1',
+            'Api-Token': 't3',
+            'Gleap-Hash': 'h1',
+            'Gleap-Grant': 'g1',
+            'X-File-Session': 'f1',
+            'Accept': 'application/json',
+          },
+          responseHeaders: <String, dynamic>{
+            'x-api-key': 'rk1',
+            'gleap-grant': 'rg1',
+            'X-Request-Id': 'req-1',
+          },
+        ),
+      );
+
+      final Map<String, dynamic> request =
+          result['request'] as Map<String, dynamic>;
+      final Map<String, dynamic> response =
+          result['response'] as Map<String, dynamic>;
+
+      expect(request['headers'], <String, dynamic>{
+        'X-Api-Key': '[REDACTED]',
+        'Api-Key': '[REDACTED]',
+        'X-Auth-Token': '[REDACTED]',
+        'X-Access-Token': '[REDACTED]',
+        'X-Csrf-Token': '[REDACTED]',
+        'X-Xsrf-Token': '[REDACTED]',
+        'X-Session-Token': '[REDACTED]',
+        'X-Amz-Security-Token': '[REDACTED]',
+        'Api-Token': '[REDACTED]',
+        'Gleap-Hash': '[REDACTED]',
+        'Gleap-Grant': '[REDACTED]',
+        'X-File-Session': '[REDACTED]',
+        'Accept': 'application/json',
+      });
+      expect(response['headers'], <String, dynamic>{
+        'x-api-key': '[REDACTED]',
+        'gleap-grant': '[REDACTED]',
+        'X-Request-Id': 'req-1',
       });
     });
 
@@ -240,6 +315,42 @@ void main() {
       );
     });
 
+    test('fails closed on truncated JSON objects or arrays under ignored keys',
+        () {
+      const String note = '\n… [truncated, 200000 bytes]';
+      final Map<String, dynamic> result = redact(
+        entry(
+          payload: '{"credentials":{"password":"p1","apiKey":"k1"$note',
+          responseText: '{"tokens":["t1","t2"$note',
+        ),
+        props: <String>['credentials', 'tokens'],
+      );
+      final Map<String, dynamic> request =
+          result['request'] as Map<String, dynamic>;
+      final Map<String, dynamic> response =
+          result['response'] as Map<String, dynamic>;
+
+      expect(
+        request['payload'],
+        GleapNetworkLogRedaction.bodyRedactedMarker,
+      );
+      expect(
+        response['responseText'],
+        GleapNetworkLogRedaction.bodyRedactedMarker,
+      );
+
+      final Map<String, dynamic> cutAfterColon = redact(
+        entry(payload: '{"secret":$note'),
+        props: <String>['secret'],
+      );
+      final Map<String, dynamic> cutRequest =
+          cutAfterColon['request'] as Map<String, dynamic>;
+      expect(
+        cutRequest['payload'],
+        GleapNetworkLogRedaction.bodyRedactedMarker,
+      );
+    });
+
     test('does not double-encode plain text or JSON scalars', () {
       final Map<String, dynamic> result = redact(
         entry(payload: '"password"', responseText: 'password=1'),
@@ -294,9 +405,68 @@ void main() {
         'https://api.example.com/a#x?token=1',
       );
     });
-  });
+    test('strips URL userinfo and preserves @ in paths', () {
+      expect(
+        redact(
+          entry(url: 'https://alice:s3cret@api.example.com/v1/users/bob@co.io'),
+        )['url'],
+        'https://***@api.example.com/v1/users/bob@co.io',
+      );
+      expect(
+        redact(
+          entry(url: 'https://api.example.com/v1/users/bob@co.io'),
+        )['url'],
+        'https://api.example.com/v1/users/bob@co.io',
+      );
+    });
 
-  test('never modifies the input entry', () {
+    test('redacts default sensitive query and fragment parameters', () {
+      expect(
+        redact(
+          entry(
+            url: 'https://api.example.com/cb'
+                '?access_token=a&api_key=b&page=2&jwt=c&sig=d'
+                '#id_token=e&state=ok',
+          ),
+        )['url'],
+        'https://api.example.com/cb?page=2#state=ok',
+      );
+      expect(
+        redact(
+          entry(url: 'https://api.example.com/cb#access_token=secret'),
+        )['url'],
+        'https://api.example.com/cb',
+      );
+      expect(
+        redact(
+          entry(url: 'https://api.example.com/docs#section-1'),
+        )['url'],
+        'https://api.example.com/docs#section-1',
+      );
+    });
+
+    test('removes bracketed query and form parameters', () {
+      final Map<String, dynamic> result = redact(
+        entry(
+          url: 'https://api.example.com/users'
+              '?user[password]=p1&user%5Bname%5D=alice&items[0][secret]=s1',
+          requestHeaders: <String, dynamic>{
+            'Content-Type': 'application/x-www-form-urlencoded',
+          },
+          payload: 'user[password]=p1&user[email]=a@b.com&meta[secret]=s1',
+        ),
+        props: <String>['user.password', 'secret'],
+      );
+      final Map<String, dynamic> request =
+          result['request'] as Map<String, dynamic>;
+
+      expect(
+        result['url'],
+        'https://api.example.com/users?user%5Bname%5D=alice',
+      );
+      expect(request['payload'], 'user[email]=a@b.com');
+    });
+  });
     final Map<String, dynamic> input = entry(
       url: 'https://api.example.com/a?token=1',
       requestHeaders: <String, dynamic>{'Authorization': 'Bearer abc'},
@@ -419,6 +589,87 @@ void main() {
             'https://api.example.com/before',
             'https://api.example.com/after',
           ]);
+    });
+    test('merges remote config with local settings and reapplies to buffer',
+        () {
+      final GleapNetworkLogStore logs = store()
+        ..setPropsToIgnore(<String>['local_secret'])
+        ..setBlacklist(<String>['local-drop.example.com']);
+
+      logs.add(
+        entry(
+          url: 'https://api.example.com/items?remote_key=1&keep=2',
+          payload: '{"local_secret":"a","remote_secret":"b","ok":1}',
+        ),
+      );
+      logs.add(entry(url: 'https://remote-drop.example.com/metrics'));
+
+      logs.setRemoteConfig(
+        propsToIgnore: <String>['remote_secret', 'remote_key'],
+        blacklist: <String>['remote-drop.example.com'],
+      );
+
+      expect(logs.entries, hasLength(1));
+      final Map<String, dynamic> buffered = logs.entries.single;
+      final Map<String, dynamic> request =
+          buffered['request'] as Map<String, dynamic>;
+      expect(buffered['url'], 'https://api.example.com/items?keep=2');
+      expect(request['payload'], '{"ok":1}');
+    });
+
+    test('fails closed by dropping entries that throw during reapply', () {
+      final GleapNetworkLogStore logs = store();
+      logs.add(
+        entry(
+          url: 'https://api.example.com/bad',
+          requestHeaders: <String, dynamic>{
+            'Content-Type': _ThrowingHeaderValue(),
+          },
+          payload: '{"password":"p1"}',
+        ),
+      );
+      logs.add(
+        entry(
+          url: 'https://api.example.com/good',
+          payload: '{"password":"p2","ok":1}',
+        ),
+      );
+
+      logs.setPropsToIgnore(<String>['password']);
+
+      expect(logs.entries, hasLength(1));
+      final Map<String, dynamic> buffered = logs.entries.single;
+      final Map<String, dynamic> request =
+          buffered['request'] as Map<String, dynamic>;
+      expect(buffered['url'], 'https://api.example.com/good');
+      expect(request['payload'], '{"ok":1}');
+    });
+
+    test('fails closed by dropping entries that throw during replaceAll',
+        () async {
+      final GleapNetworkLogStore logs = store()
+        ..setPropsToIgnore(<String>['password']);
+
+      await logs.replaceAll(<Map<String, dynamic>>[
+        entry(
+          url: 'https://api.example.com/bad',
+          requestHeaders: <String, dynamic>{
+            'Content-Type': _ThrowingHeaderValue(),
+          },
+          payload: '{"password":"p1"}',
+        ),
+        entry(
+          url: 'https://api.example.com/good',
+          payload: '{"password":"p2","ok":1}',
+        ),
+      ]);
+
+      expect(logs.entries, hasLength(1));
+      final Map<String, dynamic> buffered = logs.entries.single;
+      final Map<String, dynamic> request =
+          buffered['request'] as Map<String, dynamic>;
+      expect(buffered['url'], 'https://api.example.com/good');
+      expect(request['payload'], '{"ok":1}');
     });
   });
 

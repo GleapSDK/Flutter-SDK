@@ -12,14 +12,31 @@ class GleapSdkWeb {
 
   /// Network logs that could not be handed to the JavaScript SDK yet (it
   /// was not loaded); applied once it reports `initialized`.
-  static String? _pendingNetworkLogs;
+  static List<dynamic>? _pendingNetworkLogs;
+  static bool _eventsRegistered = false;
 
-  static bool _applyNetworkLogs(String networkLogs) {
+  static bool _applyNetworkLogs(List<dynamic> networkLogs) {
     try {
-      GleapJsSdkHelper.attachNetworkLogs(networkLogs.toJS);
+      final JSAny? jsLogs = networkLogs.jsify();
+      if (jsLogs == null) {
+        return false;
+      }
+      GleapJsSdkHelper.attachNetworkLogs(jsLogs);
       return true;
     } catch (_) {
       return false;
+    }
+  }
+
+  static Object? _decodeJsData(JSAny? data) {
+    if (data == null) {
+      return null;
+    }
+    try {
+      final String stringified = GleapJsSdkHelper.stringify(data).toDart;
+      return jsonDecode(stringified);
+    } catch (_) {
+      return null;
     }
   }
 
@@ -75,109 +92,145 @@ class GleapSdkWeb {
     registerEvents(channel);
   }
 
+  /// Registers event listeners on `window.Gleap` when the JS SDK is loaded.
   static void registerEvents(MethodChannel channel) {
-    void open(JSAny? data) {
-      channel.invokeMethod('widgetOpened');
+    if (GleapJsSdkHelper.gleapInstance == null) {
+      return;
     }
-    GleapJsSdkHelper.registerEvents('open'.toJS, open.toJS);
 
-    void close(JSAny? data) {
-      channel.invokeMethod('widgetClosed');
-    }
-    GleapJsSdkHelper.registerEvents('close'.toJS, close.toJS);
-
-    void feedbackSent(JSAny? data) {
-      channel.invokeMethod('feedbackSent');
-    }
-    GleapJsSdkHelper.registerEvents('feedback-sent'.toJS, feedbackSent.toJS);
-
-    void outboundSent(JSAny? data) {
-      channel.invokeMethod('outboundSent');
-    }
-    GleapJsSdkHelper.registerEvents('outbound-sent'.toJS, outboundSent.toJS);
-
-    void errorWhileSending(JSAny? data) {
-      channel.invokeMethod('feedbackSendingFailed');
-    }
-    GleapJsSdkHelper.registerEvents(
-        'error-while-sending'.toJS, errorWhileSending.toJS);
-
-    void initialized(JSAny? data) {
-      final String? pendingNetworkLogs = _pendingNetworkLogs;
-      if (pendingNetworkLogs != null && _applyNetworkLogs(pendingNetworkLogs)) {
-        _pendingNetworkLogs = null;
+    try {
+      void open(JSAny? data) {
+        // Fire-and-forget notification from the JS SDK callback.
+        unawaited(channel.invokeMethod('widgetOpened'));
       }
+      GleapJsSdkHelper.registerEvents('open'.toJS, open.toJS);
 
-      if (_pendingStartNetworkLogger && _startNetworkLogger()) {
-        _pendingStartNetworkLogger = false;
+      void close(JSAny? data) {
+        // Fire-and-forget notification from the JS SDK callback.
+        unawaited(channel.invokeMethod('widgetClosed'));
       }
+      GleapJsSdkHelper.registerEvents('close'.toJS, close.toJS);
 
-      final bool? pendingCaptureEnabled = _pendingCaptureEnabled;
-      if (pendingCaptureEnabled != null &&
-          _applyCaptureEnabled(pendingCaptureEnabled)) {
-        _pendingCaptureEnabled = null;
+      void feedbackSent(JSAny? data) {
+        // Fire-and-forget notification from the JS SDK callback.
+        unawaited(channel.invokeMethod('feedbackSent'));
       }
+      GleapJsSdkHelper.registerEvents('feedback-sent'.toJS, feedbackSent.toJS);
 
-      final bool? pendingRemoteLogCollectionEnabled =
-          _pendingRemoteLogCollectionEnabled;
-      if (pendingRemoteLogCollectionEnabled != null &&
-          _applyRemoteLogCollectionEnabled(pendingRemoteLogCollectionEnabled)) {
-        _pendingRemoteLogCollectionEnabled = null;
+      void outboundSent(JSAny? data) {
+        // Fire-and-forget notification from the JS SDK callback.
+        unawaited(channel.invokeMethod('outboundSent'));
       }
+      GleapJsSdkHelper.registerEvents('outbound-sent'.toJS, outboundSent.toJS);
 
-      channel.invokeMethod('initialized');
-    }
-    GleapJsSdkHelper.registerEvents('initialized'.toJS, initialized.toJS);
-
-    void feedbackFlowStarted(JSAny? data) {
-      final String strifiedData =
-          GleapJsSdkHelper.stringify(data!).toDart;
-
-      channel.invokeMethod(
-        'feedbackFlowStarted',
-        jsonDecode(strifiedData),
+      void errorWhileSending(JSAny? data) {
+        // Fire-and-forget notification from the JS SDK callback.
+        unawaited(channel.invokeMethod('feedbackSendingFailed'));
+      }
+      GleapJsSdkHelper.registerEvents(
+        'error-while-sending'.toJS,
+        errorWhileSending.toJS,
       );
-    }
-    GleapJsSdkHelper.registerEvents(
-        'flow-started'.toJS, feedbackFlowStarted.toJS);
 
-    void customActionCalled(JSAny? data) {
-      final String strifiedData =
-          GleapJsSdkHelper.stringify(data!).toDart;
-      final Map<String, dynamic> parsed = jsonDecode(strifiedData);
+      void initialized(JSAny? data) {
+        final List<dynamic>? pendingNetworkLogs = _pendingNetworkLogs;
+        if (pendingNetworkLogs != null &&
+            _applyNetworkLogs(pendingNetworkLogs)) {
+          _pendingNetworkLogs = null;
+        }
 
-      channel.invokeMethod(
-        'customActionTriggered',
-        <String, dynamic>{'name': parsed['name']},
+        if (_pendingStartNetworkLogger && _startNetworkLogger()) {
+          _pendingStartNetworkLogger = false;
+        }
+
+        final bool? pendingCaptureEnabled = _pendingCaptureEnabled;
+        if (pendingCaptureEnabled != null &&
+            _applyCaptureEnabled(pendingCaptureEnabled)) {
+          _pendingCaptureEnabled = null;
+        }
+
+        final bool? pendingRemoteLogCollectionEnabled =
+            _pendingRemoteLogCollectionEnabled;
+        if (pendingRemoteLogCollectionEnabled != null &&
+            _applyRemoteLogCollectionEnabled(
+              pendingRemoteLogCollectionEnabled,
+            )) {
+          _pendingRemoteLogCollectionEnabled = null;
+        }
+
+        // Fire-and-forget notification from the JS SDK callback.
+        unawaited(channel.invokeMethod('initialized'));
+      }
+      GleapJsSdkHelper.registerEvents('initialized'.toJS, initialized.toJS);
+
+      void feedbackFlowStarted(JSAny? data) {
+        // Fire-and-forget notification from the JS SDK callback.
+        unawaited(
+          channel.invokeMethod('feedbackFlowStarted', _decodeJsData(data)),
+        );
+      }
+      GleapJsSdkHelper.registerEvents(
+        'flow-started'.toJS,
+        feedbackFlowStarted.toJS,
       );
-    }
-    GleapJsSdkHelper.registerCustomAction(customActionCalled.toJS);
 
-    void registerPushMessageGroup(JSAny? data) {
-      final String strifiedData =
-          GleapJsSdkHelper.stringify(data!).toDart;
-      channel.invokeMethod('registerPushMessageGroup', jsonDecode(strifiedData));
-    }
-    GleapJsSdkHelper.registerEvents(
-        'register-pushmessage-group'.toJS, registerPushMessageGroup.toJS);
+      void customActionCalled(JSAny? data) {
+        final Object? parsed = _decodeJsData(data);
+        if (parsed is! Map<Object?, Object?>) {
+          return;
+        }
 
-    void unregisterPushMessageGroup(JSAny? data) {
-      final String strifiedData =
-          GleapJsSdkHelper.stringify(data!).toDart;
-      channel.invokeMethod(
-          'unregisterPushMessageGroup', jsonDecode(strifiedData));
-    }
-    GleapJsSdkHelper.registerEvents(
-        'unregister-pushmessage-group'.toJS, unregisterPushMessageGroup.toJS);
+        // Fire-and-forget notification from the JS SDK callback.
+        unawaited(
+          channel.invokeMethod(
+            'customActionTriggered',
+            <String, dynamic>{'name': parsed['name']},
+          ),
+        );
+      }
+      GleapJsSdkHelper.registerCustomAction(customActionCalled.toJS);
 
-    void toolExecution(JSAny? data) {
-      final String strifiedData =
-          GleapJsSdkHelper.stringify(data!).toDart;
+      void registerPushMessageGroup(JSAny? data) {
+        // Fire-and-forget notification from the JS SDK callback.
+        unawaited(
+          channel.invokeMethod(
+            'registerPushMessageGroup',
+            _decodeJsData(data),
+          ),
+        );
+      }
+      GleapJsSdkHelper.registerEvents(
+        'register-pushmessage-group'.toJS,
+        registerPushMessageGroup.toJS,
+      );
 
-      channel.invokeMethod('toolExecution', strifiedData);
-    }
-    GleapJsSdkHelper.registerEvents(
-        'tool-execution'.toJS, toolExecution.toJS);
+      void unregisterPushMessageGroup(JSAny? data) {
+        // Fire-and-forget notification from the JS SDK callback.
+        unawaited(
+          channel.invokeMethod(
+            'unregisterPushMessageGroup',
+            _decodeJsData(data),
+          ),
+        );
+      }
+      GleapJsSdkHelper.registerEvents(
+        'unregister-pushmessage-group'.toJS,
+        unregisterPushMessageGroup.toJS,
+      );
+
+      void toolExecution(JSAny? data) {
+        // Fire-and-forget notification from the JS SDK callback.
+        unawaited(
+          channel.invokeMethod('toolExecution', _decodeJsData(data)),
+        );
+      }
+      GleapJsSdkHelper.registerEvents(
+        'tool-execution'.toJS,
+        toolExecution.toJS,
+      );
+
+      _eventsRegistered = true;
+    } catch (_) {}
   }
 
   Future<dynamic> handleMethodCall(MethodCall call) async {
@@ -476,6 +529,9 @@ class GleapSdkWeb {
   // projectId: the Project ID (formerly the SDK key) for the JavaScript SDK's
   // Gleap.initialize.
   Future<void> initialize({required String projectId}) async {
+    if (!_eventsRegistered && _channel != null) {
+      registerEvents(_channel!);
+    }
     if (_sessionDuration > 0) {
       GleapJsSdkHelper.initializeWithOptions(
         projectId.toJS,
@@ -486,22 +542,28 @@ class GleapSdkWeb {
     }
   }
 
+  /// Identifies the contact on the JavaScript SDK.
   Future<void> identify({
     required String userId,
     dynamic userProperties,
     String? userHash,
   }) async {
-    String stringifiedHashMap = jsonEncode(userProperties);
+    final JSString? encodedProperties =
+        userProperties == null ? null : jsonEncode(userProperties).toJS;
 
     GleapJsSdkHelper.identify(
       userId.toJS,
-      stringifiedHashMap.toJS,
+      encodedProperties,
       userHash?.toJS,
     );
   }
 
+  /// Updates the current contact on the JavaScript SDK.
   Future<void> updateContact({dynamic userProperties}) async {
-    String stringifiedHashMap = jsonEncode(userProperties);
+    if (userProperties == null) {
+      return;
+    }
+    final String stringifiedHashMap = jsonEncode(userProperties);
 
     GleapJsSdkHelper.updateContact(stringifiedHashMap.toJS);
   }
@@ -691,8 +753,9 @@ class GleapSdkWeb {
     required List<dynamic>? networkLogs,
   }) async {
     try {
-      final String encoded = json.encode(networkLogs ?? const <dynamic>[]);
-      _pendingNetworkLogs = _applyNetworkLogs(encoded) ? null : encoded;
+      final List<dynamic> logs =
+          List<dynamic>.of(networkLogs ?? const <dynamic>[]);
+      _pendingNetworkLogs = _applyNetworkLogs(logs) ? null : logs;
     } catch (_) {}
   }
 
@@ -703,11 +766,16 @@ class GleapSdkWeb {
     _pendingStartNetworkLogger = !_startNetworkLogger();
   }
 
-  /// The JavaScript SDK's network logger can't be stopped; the requests
-  /// logged from Dart are stopped on the Dart side (see
-  /// Gleap.stopNetworkLogging). Only drops a start that is still pending.
+  /// Stops the JavaScript SDK's network logger when supported and drops any
+  /// pending start. Requests logged from Dart are stopped on the Dart side
+  /// (see Gleap.stopNetworkLogging).
   Future<void> stopNetworkLogging() async {
     _pendingStartNetworkLogger = false;
+    try {
+      GleapJsSdkHelper.stopNetworkLogger();
+    } catch (_) {
+      // Older JavaScript SDKs do not expose stopNetworkLogger.
+    }
   }
 
   Future<void> showFeedbackButton({required bool visible}) async {

@@ -22,7 +22,7 @@ rootProject.allprojects {
 apply plugin: 'com.android.library'
 
 android {
-    namespace 'io.gleap'
+    namespace 'io.gleap.gleap_sdk'
     compileSdkVersion 34
 
     compileOptions {

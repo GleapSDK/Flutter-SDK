@@ -38,6 +38,7 @@ const Map<String, Set<String>> _notHandledOn = <String, Set<String>>{
 const Set<String> _notSentByWeb = <String>{
   'bannerHeightChanged',
   'flushLogs',
+  'networkLogConfigUpdated',
   'notificationCountUpdated',
 };
 

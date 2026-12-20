@@ -7,6 +7,7 @@
 .pub/
 build/
 coverage/
+*.iml
 
 # Tooling for working on this repo, not part of the package.
 /AGENTS.md

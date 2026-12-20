@@ -111,11 +111,28 @@ class Gleap {
     } catch (_) {}
   }
 
+  static void _applyRemoteNetworkLogConfig(Object? arguments) {
+    if (arguments is! Map<Object?, Object?>) {
+      return;
+    }
+
+    final Object? rawProps = arguments['networkLogPropsToIgnore'];
+    final Object? rawBlacklist = arguments['networkLogBlacklist'];
+    _networkLogStore.setRemoteConfig(
+      propsToIgnore: rawProps is Iterable<Object?> ? rawProps : null,
+      blacklist: rawBlacklist is Iterable<Object?> ? rawBlacklist : null,
+    );
+  }
+
   static Future<String> _executeAgentTool(dynamic arguments) async {
     String name = '';
     try {
-      name = arguments['name'] ?? '';
-      dynamic params = arguments['params'];
+      if (arguments is! Map<Object?, Object?>) {
+        return 'Tool execution failed: invalid arguments.';
+      }
+      final Object? rawName = arguments['name'];
+      name = rawName is String ? rawName : '';
+      Object? params = arguments['params'];
       if (params is String) {
         try {
           params = json.decode(params);
@@ -127,9 +144,10 @@ class Gleap {
         return "No handler registered for tool '$name' in the app. Register one via Gleap.registerAgentTool('$name', handler).";
       }
 
-      final dynamic handlerResult = await handler(params ?? {});
-      String result =
-          handlerResult is String ? handlerResult : jsonEncode(handlerResult ?? '');
+      final Object? handlerResult = await handler(params ?? <String, dynamic>{});
+      String result = handlerResult is String
+          ? handlerResult
+          : jsonEncode(handlerResult ?? '');
       if (result.isEmpty) {
         result = 'The action completed without returning a result.';
       }
@@ -164,19 +182,24 @@ class Gleap {
         return null;
       }
 
-      if (call.method == 'feedbackWillBeSentCallback') {
-        WidgetsBinding.instance.focusManager.primaryFocus?.unfocus();
-        WidgetsBinding.instance.focusManager.rootScope.requestFocus(
-          FocusNode(),
-        );
+      if (call.method == 'networkLogConfigUpdated') {
+        _applyRemoteNetworkLogConfig(call.arguments);
+        return null;
       }
 
-      List<CallbackItem> callbackItem = _callbackItems
+      if (call.method == 'feedbackWillBeSentCallback') {
+        WidgetsBinding.instance.focusManager.primaryFocus?.unfocus();
+      }
+
+      final Object? rawArgs = call.arguments;
+      final Object? customActionName =
+          rawArgs is Map<Object?, Object?> ? rawArgs['name'] : null;
+      final List<CallbackItem> callbackItem = _callbackItems
           .where(
             (CallbackItem element) =>
                 element.callbackName == call.method ||
                 (call.method == "customActionTriggered" &&
-                    call.arguments["name"] == element.callbackName),
+                    customActionName == element.callbackName),
           )
           .toList();
 
@@ -496,7 +519,7 @@ class Gleap {
   ///
   /// **Params**
   ///
-  /// [gleapUserSession] The updated user data.
+  /// [userProperties] The updated user data.
   ///
   /// **Available Platforms**
   ///
@@ -768,9 +791,9 @@ class Gleap {
   ///
   /// **Params**
   ///
-  /// [key] The value you want to add
+  /// [key] The key of the attribute
   ///
-  /// [value] The key of the attribute
+  /// [value] The value you want to add
   ///
   /// **Available Platforms**
   ///
@@ -847,7 +870,7 @@ class Gleap {
   ///
   /// [callbackHandler] Is called when [actionName] is triggered
   ///
-  /// ** Available Platorms**
+  /// **Available Platforms**
   ///
   /// Android, iOS, Web
   static void registerListener({
@@ -1037,7 +1060,7 @@ class Gleap {
   ///
   /// **Params**
   ///
-  /// [trackPage] Name of the page
+  /// [pageName] Name of the page
   ///
   /// **Available Platforms**
   ///
@@ -1059,9 +1082,9 @@ class Gleap {
   ///
   /// **Params**
   ///
-  /// [name] The file name
+  /// [fileName] The file name
   ///
-  /// [file] The file to attach to the bug report
+  /// [base64file] The base64-encoded file to attach to the bug report
   ///
   /// **Available Platforms**
   ///
@@ -1336,13 +1359,13 @@ class Gleap {
       return false;
     }
 
-    return await _channel.invokeMethod('isOpened');
+    return await _channel.invokeMethod<bool>('isOpened') ?? false;
   }
 
   /// ### log
   ///
   /// Custom logs allow you to create logs in the Gleap activity log.
-  /// There are three severnity types available for logs: ERROR, WARNING and INFO.
+  /// There are three severity types available for logs: ERROR, WARNING and INFO.
   ///
   /// **Available Platforms**
   ///
@@ -1369,7 +1392,7 @@ class Gleap {
     );
   }
 
-  /// ### setLogLevel
+  /// ### disableConsoleLog
   ///
   /// It is possible to disable the default collection of console logs by calling the following method prior to the initialization of Gleap.
   ///
@@ -1462,7 +1485,7 @@ class Gleap {
   }) async {
     if (!kIsWeb && !io.Platform.isAndroid && !io.Platform.isIOS) {
       debugPrint(
-        'outboundId is not available for current operating system',
+        'startChecklist is not available for current operating system',
       );
       return;
     }
@@ -1570,7 +1593,7 @@ class Gleap {
   }) async {
     if (!kIsWeb && !io.Platform.isAndroid && !io.Platform.isIOS) {
       debugPrint(
-        'openHelpCenter is not available for current operating system',
+        'openHelpCenterArticle is not available for current operating system',
       );
       return;
     }
@@ -1668,7 +1691,7 @@ class Gleap {
       return false;
     }
 
-    return await _channel.invokeMethod('isUserIdentified');
+    return await _channel.invokeMethod<bool>('isUserIdentified') ?? false;
   }
 
   /// ### getIdentity
@@ -1710,7 +1733,7 @@ class Gleap {
   }) async {
     if (!kIsWeb && !io.Platform.isAndroid && !io.Platform.isIOS) {
       debugPrint(
-        'getIdentity is not available for current operating system',
+        'registerPushMessageGroup is not available for current operating system',
       );
       return;
     }
@@ -1745,7 +1768,7 @@ class Gleap {
   }) async {
     if (!kIsWeb && !io.Platform.isAndroid && !io.Platform.isIOS) {
       debugPrint(
-        'getIdentity is not available for current operating system',
+        'unregisterPushMessageGroup is not available for current operating system',
       );
       return;
     }
@@ -1946,12 +1969,14 @@ class Gleap {
   ///
   /// **Available Platforms**
   ///
-  /// Web, Android, iOS
+  /// Android, iOS
   static Future<void> handlePushNotification({
     required Map<String, dynamic> data,
   }) async {
     if (kIsWeb || (!io.Platform.isAndroid && !io.Platform.isIOS)) {
-      debugPrint('addAttachment is not available for current operating system');
+      debugPrint(
+        'handlePushNotification is not available for current operating system',
+      );
       return;
     }
 
@@ -2259,7 +2284,7 @@ class Gleap {
     });
   }
 
-  /// ### unsetTicketAttribute^
+  /// ### unsetTicketAttribute
   ///
   /// Unsets a ticket attribute
   ///

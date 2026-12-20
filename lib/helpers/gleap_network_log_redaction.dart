@@ -7,16 +7,19 @@ import 'dart:convert';
 /// are never modified; a redacted copy is returned.
 ///
 /// * Entries whose url contains a blacklist entry (or `gleap.io` /
-///   `gleap.ai`) are dropped.
+///   `gleap.ai`) are dropped (case-insensitive).
+/// * URL userinfo (`https://user:pass@host`) is replaced with `***`, and
+///   default sensitive or ignored query and fragment parameters are removed.
 /// * Headers named like a prop are removed (case-insensitive).
-/// * `authorization`, `proxy-authorization`, `cookie` and `set-cookie`
-///   headers are always masked with `[REDACTED]`.
+/// * Credential headers ([maskedHeaders]) are always masked with `[REDACTED]`.
 /// * JSON bodies: keys named like a prop are removed at any depth, a prop
 ///   containing `.` is also applied as a path from the root. JSON bodies
-///   that do not parse (cut at the size limit) get the values of matching
-///   keys masked with `[REDACTED]` instead.
+///   that do not parse (cut at the size limit) get scalar values of matching
+///   keys masked with `[REDACTED]` and fail closed to [bodyRedactedMarker]
+///   when a matching key holds an object, array or unmasked value.
 /// * `application/x-www-form-urlencoded` bodies and url query parameters:
-///   params named like a prop are removed.
+///   params named like a prop (including bracketed names like
+///   `user[password]`) are removed.
 ///
 /// Prop names match case-insensitively everywhere. Bodies without a match
 /// are returned untouched.
@@ -32,9 +35,41 @@ class GleapNetworkLogRedaction {
     'proxy-authorization',
     'cookie',
     'set-cookie',
+    'x-api-key',
+    'api-key',
+    'x-auth-token',
+    'x-access-token',
+    'x-csrf-token',
+    'x-xsrf-token',
+    'x-session-token',
+    'x-amz-security-token',
+    'api-token',
+    'gleap-hash',
+    'gleap-grant',
+    'x-file-session',
   ];
 
+  /// Query and fragment parameter names always redacted from URLs.
+  static const List<String> defaultSensitiveQueryParams = <String>[
+    'token',
+    'access_token',
+    'id_token',
+    'refresh_token',
+    'api_key',
+    'apikey',
+    'password',
+    'secret',
+    'jwt',
+    'x-amz-security-token',
+    'x-amz-signature',
+    'sig',
+  ];
+
+  /// Replacement value for masked headers and unparsed JSON scalar values.
   static const String redactedValue = '[REDACTED]';
+
+  /// Replacement when a body cannot be safely redacted in place.
+  static const String bodyRedactedMarker = '[body redacted]';
 
   /// Trims, drops empty values and dedupes (keeps the first spelling).
   static List<String> normalizeList(Iterable<dynamic>? values) {
@@ -112,7 +147,7 @@ class GleapNetworkLogRedaction {
         .toSet();
     final Map<String, dynamic> redacted = Map<String, dynamic>.of(entry);
 
-    if (url is String && props.isNotEmpty) {
+    if (url is String) {
       redacted['url'] = redactUrl(url, props);
     }
 
@@ -214,32 +249,75 @@ class GleapNetworkLogRedaction {
     return body;
   }
 
-  /// Removes query parameters named like a prop. [props] must be lower case.
+  /// Strips URL userinfo and removes sensitive or ignored query and fragment
+  /// parameters. [props] must be lower case.
   static String redactUrl(String url, Set<String> props) {
-    if (props.isEmpty) {
+    final String result = _stripUrlUserinfo(url);
+    final Set<String> effectiveProps = <String>{
+      ...defaultSensitiveQueryParams,
+      ...props,
+    };
+
+    final int fragmentStart = result.indexOf('#');
+    final String beforeFragment =
+        fragmentStart >= 0 ? result.substring(0, fragmentStart) : result;
+    final String? rawFragment =
+        fragmentStart >= 0 ? result.substring(fragmentStart + 1) : null;
+
+    final int queryStart = beforeFragment.indexOf('?');
+    String updatedBefore = beforeFragment;
+    if (queryStart >= 0) {
+      final String? redactedQuery = _redactQuery(
+        beforeFragment.substring(queryStart + 1),
+        effectiveProps,
+      );
+      if (redactedQuery != null) {
+        updatedBefore = beforeFragment.substring(0, queryStart) +
+            (redactedQuery.isEmpty ? '' : '?$redactedQuery');
+      }
+    }
+
+    if (rawFragment == null) {
+      return updatedBefore;
+    }
+
+    final String? redactedFragment = _redactFragment(
+      rawFragment,
+      effectiveProps,
+    );
+    if (redactedFragment == null) {
+      return '$updatedBefore#$rawFragment';
+    }
+
+    return redactedFragment.isEmpty
+        ? updatedBefore
+        : '$updatedBefore#$redactedFragment';
+  }
+
+  static String _stripUrlUserinfo(String url) {
+    final int schemeEnd = url.indexOf('://');
+    if (schemeEnd < 0) {
       return url;
     }
 
-    final int queryStart = url.indexOf('?');
-    if (queryStart < 0) {
+    final int authorityStart = schemeEnd + 3;
+    int authorityEnd = url.length;
+    for (int i = authorityStart; i < url.length; i++) {
+      final int unit = url.codeUnitAt(i);
+      if (unit == 0x2F || unit == 0x3F || unit == 0x23) {
+        authorityEnd = i;
+        break;
+      }
+    }
+
+    final String authority = url.substring(authorityStart, authorityEnd);
+    final int atIndex = authority.lastIndexOf('@');
+    if (atIndex < 0) {
       return url;
     }
 
-    final int fragmentStart = url.indexOf('#');
-    if (fragmentStart >= 0 && fragmentStart < queryStart) {
-      return url;
-    }
-
-    final int queryEnd = fragmentStart >= 0 ? fragmentStart : url.length;
-    final String? query =
-        _redactQuery(url.substring(queryStart + 1, queryEnd), props);
-    if (query == null) {
-      return url;
-    }
-
-    return url.substring(0, queryStart) +
-        (query.isEmpty ? '' : '?$query') +
-        url.substring(queryEnd);
+    return '${url.substring(0, authorityStart)}***'
+        '${url.substring(authorityStart + atIndex)}';
   }
 
   /// Removes matching keys from a decoded JSON body. Returns null when
@@ -272,7 +350,7 @@ class GleapNetworkLogRedaction {
     try {
       return jsonEncode(decoded);
     } catch (_) {
-      return null;
+      return bodyRedactedMarker;
     }
   }
 
@@ -282,9 +360,10 @@ class GleapNetworkLogRedaction {
   /// Masks the values of matching keys in a JSON body that does not parse
   /// (e.g. cut at the size limit): every prop, plus the last segment of a
   /// dotted prop, case-insensitive. String, number, boolean and null values
-  /// become `"[REDACTED]"` (a string cut at the end too); objects and arrays
-  /// are left alone, their keys are matched on their own. A trailing
-  /// truncation note is kept. Returns [body] itself when nothing matched.
+  /// become `"[REDACTED]"` (a string cut at the end too). When a matching key
+  /// holds an object, array or other value that could not be masked in place,
+  /// fails closed by returning [bodyRedactedMarker]. A trailing truncation
+  /// note is kept. Returns [body] itself when nothing matched.
   static String _maskUnparsedJson(String body, Set<String> props) {
     final Set<String> keys = <String>{};
     for (final String prop in props) {
@@ -311,6 +390,19 @@ class GleapNetworkLogRedaction {
         changed = true;
         return '"${match[1]}"${match[2]}"$redactedValue"';
       });
+    }
+
+    // Fail closed if an ignored key still holds an object, array or partial
+    // value that could not be safely masked in place.
+    for (final String key in keys) {
+      final RegExp unmaskedPattern = RegExp(
+        '"${RegExp.escape(key)}"'
+        r'\s*:\s*(?!"\[REDACTED\]")',
+        caseSensitive: false,
+      );
+      if (unmaskedPattern.hasMatch(head)) {
+        return bodyRedactedMarker;
+      }
     }
 
     return changed ? head + tail : body;
@@ -383,20 +475,39 @@ class GleapNetworkLogRedaction {
     return changed;
   }
 
-  /// Removes `name=value` pairs whose (decoded) name matches a prop.
+  static String? _redactFragment(String fragment, Set<String> props) {
+    if (fragment.isEmpty || !fragment.contains('=')) {
+      return null;
+    }
+
+    return _redactQuery(fragment, props, requireEquals: true);
+  }
+
+  /// Removes `name=value` pairs whose (decoded) name matches a prop,
+  /// including bracketed names such as `user[password]`.
   /// Returns null when nothing was removed.
-  static String? _redactQuery(String query, Set<String> props) {
+  static String? _redactQuery(
+    String query,
+    Set<String> props, {
+    bool requireEquals = false,
+  }) {
     bool changed = false;
     final List<String> kept = <String>[];
     for (final String pair in query.split('&')) {
       final int separator = pair.indexOf('=');
-      final String rawName = separator >= 0 ? pair.substring(0, separator) : pair;
+      if (requireEquals && separator < 0) {
+        kept.add(pair);
+        continue;
+      }
+
+      final String rawName =
+          separator >= 0 ? pair.substring(0, separator) : pair;
       String name = rawName;
       try {
         name = Uri.decodeQueryComponent(rawName);
       } catch (_) {}
 
-      if (name.isNotEmpty && props.contains(name.toLowerCase())) {
+      if (name.isNotEmpty && _matchesParamName(name, props)) {
         changed = true;
         continue;
       }
@@ -405,6 +516,36 @@ class GleapNetworkLogRedaction {
     }
 
     return changed ? kept.join('&') : null;
+  }
+
+  static final RegExp _bracketSeparators = RegExp(r'[\[\]]+');
+
+  static bool _matchesParamName(String name, Set<String> props) {
+    final String lower = name.toLowerCase();
+    if (props.contains(lower)) {
+      return true;
+    }
+    if (!lower.contains('[')) {
+      return false;
+    }
+
+    final List<String> segments = lower
+        .split(_bracketSeparators)
+        .where((String segment) => segment.isNotEmpty)
+        .toList();
+    if (segments.isEmpty) {
+      return false;
+    }
+    if (props.contains(segments.join('.'))) {
+      return true;
+    }
+    for (final String segment in segments) {
+      if (props.contains(segment)) {
+        return true;
+      }
+    }
+
+    return false;
   }
 
   static String? _headerValue(Map<dynamic, dynamic> headers, String name) {

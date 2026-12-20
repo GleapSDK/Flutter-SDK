@@ -8,3 +8,7 @@ build/
 
 # flutter test --coverage
 coverage/
+
+# IDE files
+.idea/
+*.iml
