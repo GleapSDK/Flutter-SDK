@@ -12,11 +12,6 @@
 
 @end
 
-// Set by stopNetworkLogging, cleared by startNetworkLogging. The native SDK starts network
-// recording when the config enables network logs, so an explicit stop is applied again once the
-// config has loaded. Process-wide like the native SDK's recorder.
-static BOOL gleapNetworkLoggingStoppedByApp = NO;
-
 // The plugin of the engine that last called initialize: its handlers are installed in the native
 // SDK. Other engines (background isolates, add-to-app) must not clear them when they detach.
 static __weak GleapSdkPlugin *gleapCallbackOwner = nil;
@@ -217,13 +212,6 @@ static void GleapInitializeWithProjectId(NSString *projectId) {
       [channel invokeMethod:@"outboundSent" arguments:data];
     }
   });
-}
-
-- (void)configLoaded:(NSDictionary *)config {
-  // An explicit stopNetworkLogging wins over the dashboard setting.
-  if (gleapNetworkLoggingStoppedByApp) {
-    [Gleap stopNetworkRecording];
-  }
 }
 
 - (void)initialized {
@@ -507,11 +495,9 @@ static void GleapInitializeWithProjectId(NSString *projectId) {
     [Gleap attachExternalData:@{@"networkLogs" : networkLogs ?: @[]}];
     result(nil);
   } else if ([@"startNetworkLogging" isEqualToString:call.method]) {
-    gleapNetworkLoggingStoppedByApp = NO;
     [Gleap startNetworkRecording];
     result(nil);
   } else if ([@"stopNetworkLogging" isEqualToString:call.method]) {
-    gleapNetworkLoggingStoppedByApp = YES;
     [Gleap stopNetworkRecording];
     result(nil);
   } else if ([@"removeAllAttachments" isEqualToString:call.method]) {
@@ -664,7 +650,7 @@ static void GleapInitializeWithProjectId(NSString *projectId) {
     NSNumber *y = GleapNumberArg(arguments[@"y"]);
 
     if (x != nil && y != nil) {
-      [Gleap setNotificationContainerOffsetX:[x integerValue] y:[y integerValue]];
+      [Gleap setNotificationContainerOffsetX:[x intValue] y:[y intValue]];
     }
     result(nil);
   } else if ([@"openConversation" isEqualToString:call.method]) {
