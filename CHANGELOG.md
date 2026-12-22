@@ -1,3 +1,13 @@
+## 20.0.0
+All Gleap SDKs move to 20.0.0 together. There are no breaking changes: updating from 19.x needs no code changes.
+With the native SDKs 20.0.0:
+Console logs also mask a value named only `token`, such as `token=abc123` or `{"token":"abc123"}`. Lines such as `Unexpected token: }`, `token: 5` and `Failed to get token: IOException` stay readable.
+Fix (iOS): a password, token or other secret printed from a Swift optional, such as `password: Optional("...")`, is masked.
+Fix (iOS): the chat button and the notifications show at the bottom right when the project has no button position saved. Before, the button stuck to the left edge.
+Fix (Android): screen readers read the chat button as "Feedback" when the project has no button text saved. Before, they read "null".
+Updated native iOS dependency to 20.0.0
+Updated native Android dependency to 20.0.0
+
 ## 19.13.0
 Network logs: more credential headers are always masked (`x-api-key`, `api-key`, `x-auth-token`, `x-access-token`, `x-csrf-token`, `x-xsrf-token`, `x-session-token`, `x-amz-security-token`, `api-token` and Gleap's own session headers).
 Network logs: user names and passwords in urls become `***`, and the values of `token`, `access_token`, `id_token`, `refresh_token`, `api_key`, `apikey`, `password`, `secret`, `jwt`, `x-amz-security-token`, `x-amz-signature` and `sig` become `[REDACTED]`, in the query and in the fragment.

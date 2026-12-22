@@ -12,7 +12,7 @@ Checkout our [documentation](https://docs.gleap.ai/en/articles/531-flutter-sdk-s
 
 ```dart
 dependencies:
-  gleap_sdk: "^19.13.0"
+  gleap_sdk: "^20.0.0"
 ```
 
 **Inline banners**
@@ -74,7 +74,7 @@ Set the Runner target's Minimum Deployments to 15.0 in Xcode, otherwise Xcode re
 ```ruby
 target 'Runner' do
   flutter_install_all_ios_pods File.dirname(File.realpath(__FILE__))
-  pod 'Gleap', :git => 'https://github.com/GleapSDK/Gleap-iOS-SDK.git', :tag => '19.13.0'
+  pod 'Gleap', :git => 'https://github.com/GleapSDK/Gleap-iOS-SDK.git', :tag => '20.0.0'
 end
 ```
 
