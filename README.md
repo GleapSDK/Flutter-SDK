@@ -214,4 +214,4 @@ Without these calls nothing changes: requests logged from Dart are attached, and
 
 - **All platforms:** after `stopNetworkLogging`, `logNetworkRequest` and `attachNetworkLogs` (and with them the Gleap http and dio interceptors) ignore new requests until `startNetworkLogging` is called. Requests logged before stay attached.
 - **iOS:** the native SDK records every NSURLSession request of the app (e.g. made by native plugins or `cupertino_http`) when network logs are enabled in the dashboard. `startNetworkLogging` starts this recording, `stopNetworkLogging` stops it.
-- **Web:** `startNetworkLogging` also starts the JavaScript SDK's network logger (fetch and XMLHttpRequest). The JavaScript SDK can't stop it, so on web `stopNetworkLogging` only stops the requests logged from Dart.
+- **Web:** `startNetworkLogging` also starts the JavaScript SDK's network logger (fetch and XMLHttpRequest). `stopNetworkLogging` stops it with a JavaScript SDK that has `stopNetworkLogger`; with an older one it only stops the requests logged from Dart.

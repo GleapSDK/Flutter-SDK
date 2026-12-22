@@ -975,9 +975,10 @@ class Gleap {
   /// - Android, iOS and Web: [logNetworkRequest] and [attachNetworkLogs]
   ///   ignore new requests.
   /// - iOS: stops the native recording of NSURLSession requests.
-  /// - Web: the JavaScript SDK's network logger (fetch and XMLHttpRequest)
-  ///   can't be stopped; it keeps logging when the dashboard or
-  ///   [startNetworkLogging] started it.
+  /// - Web: stops the JavaScript SDK's network logger (fetch and
+  ///   XMLHttpRequest) with a JavaScript SDK that has `stopNetworkLogger`;
+  ///   older ones keep logging when the dashboard or [startNetworkLogging]
+  ///   started it.
   ///
   /// Can be called before or after [initialize].
   ///
