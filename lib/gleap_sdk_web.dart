@@ -219,10 +219,13 @@ class GleapSdkWeb {
       );
 
       void toolExecution(JSAny? data) {
+        // A JSON string on web, where Android and iOS deliver a map: apps
+        // already decode it.
+        final String? json =
+            data == null ? null : GleapJsSdkHelper.stringify(data).toDart;
+
         // Fire-and-forget notification from the JS SDK callback.
-        unawaited(
-          channel.invokeMethod('toolExecution', _decodeJsData(data)),
-        );
+        unawaited(channel.invokeMethod('toolExecution', json));
       }
       GleapJsSdkHelper.registerEvents(
         'tool-execution'.toJS,

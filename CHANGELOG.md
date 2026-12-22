@@ -5,7 +5,7 @@ Network logs: ignored props also match the last part of a bracketed name (`user[
 Fix (Android): callbacks from the native SDK reach Dart on the main thread, and a second Flutter engine (a background isolate or add-to-app) that shuts down no longer removes the listeners, the JWT provider and the log hand-over of the app's engine. The same holds on iOS.
 Fix (Android, iOS): missing or null arguments no longer reach the native SDK.
 Fix (Android): `addAttachment` works on Android 7 and older, accepts `.jpg` and upper-case extensions, and a file name can no longer point outside the app's cache folder. iOS accepts a `data:...;base64,` prefix.
-Fix (web): listeners also register when the JavaScript SDK loads after the plugin, the `toolExecution` listener gets a map like on Android and iOS, and `stopNetworkLogging` also stops the JavaScript SDK's network logger where it has `stopNetworkLogger`.
+Fix (web): listeners also register when the JavaScript SDK loads after the plugin, and `stopNetworkLogging` also stops the JavaScript SDK's network logger where it has `stopNetworkLogger`.
 `isOpened` and `isUserIdentified` return false instead of throwing when a platform answers nothing.
 
 ## 19.12.0
