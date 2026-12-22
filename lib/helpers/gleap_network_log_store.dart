@@ -35,8 +35,6 @@ class GleapNetworkLogStore {
   final List<Map<String, dynamic>> _entries = <Map<String, dynamic>>[];
   List<String> _propsToIgnore = const <String>[];
   List<String> _blacklist = const <String>[];
-  List<String> _remotePropsToIgnore = const <String>[];
-  List<String> _remoteBlacklist = const <String>[];
   bool _enabled = true;
   Timer? _pushTimer;
 
@@ -47,12 +45,6 @@ class GleapNetworkLogStore {
   List<String> get propsToIgnore => _propsToIgnore;
 
   List<String> get blacklist => _blacklist;
-
-  /// Remote props to ignore synced from the Gleap dashboard config.
-  List<String> get remotePropsToIgnore => _remotePropsToIgnore;
-
-  /// Remote URL blacklist synced from the Gleap dashboard config.
-  List<String> get remoteBlacklist => _remoteBlacklist;
 
   /// Whether new entries are accepted ([add] and [replaceAll]). Defaults to
   /// true.
@@ -90,22 +82,10 @@ class GleapNetworkLogStore {
       return;
     }
 
-    _entries.clear();
-    try {
-      for (final Map<String, dynamic> entry in entries) {
-        try {
-          final Map<String, dynamic>? redacted = _redact(entry);
-          if (redacted != null) {
-            _entries.add(redacted);
-          }
-        } catch (_) {
-          // Fail closed: drop any entry that cannot be redacted.
-        }
-      }
-      _trim();
-    } catch (_) {
-      _entries.clear();
-    }
+    _entries
+      ..clear()
+      ..addAll(_redactAll(entries));
+    _trim();
 
     await flush();
   }
@@ -121,19 +101,6 @@ class GleapNetworkLogStore {
   /// entries.
   void setBlacklist(Iterable<dynamic>? blacklist) {
     _blacklist = GleapNetworkLogRedaction.normalizeList(blacklist);
-    _reapply();
-  }
-
-  /// Replaces the remote redaction settings synced from the Gleap dashboard
-  /// config and re-applies them together with local settings to buffered
-  /// entries.
-  void setRemoteConfig({
-    Iterable<dynamic>? propsToIgnore,
-    Iterable<dynamic>? blacklist,
-  }) {
-    _remotePropsToIgnore =
-        GleapNetworkLogRedaction.normalizeList(propsToIgnore);
-    _remoteBlacklist = GleapNetworkLogRedaction.normalizeList(blacklist);
     _reapply();
   }
 
@@ -170,24 +137,29 @@ class GleapNetworkLogStore {
     _entries.clear();
   }
 
-  List<String> get _effectivePropsToIgnore => _remotePropsToIgnore.isEmpty
-      ? _propsToIgnore
-      : GleapNetworkLogRedaction.normalizeList(
-          <String>[..._propsToIgnore, ..._remotePropsToIgnore],
-        );
-
-  List<String> get _effectiveBlacklist => _remoteBlacklist.isEmpty
-      ? _blacklist
-      : GleapNetworkLogRedaction.normalizeList(
-          <String>[..._blacklist, ..._remoteBlacklist],
-        );
-
   Map<String, dynamic>? _redact(Map<String, dynamic> entry) {
     return GleapNetworkLogRedaction.redactEntry(
       entry,
-      propsToIgnore: _effectivePropsToIgnore,
-      blacklist: _effectiveBlacklist,
+      propsToIgnore: _propsToIgnore,
+      blacklist: _blacklist,
     );
+  }
+
+  // Fails closed: an entry that cannot be redacted is dropped, never kept
+  // as it was.
+  List<Map<String, dynamic>> _redactAll(
+    Iterable<Map<String, dynamic>> entries,
+  ) {
+    final List<Map<String, dynamic>> redacted = <Map<String, dynamic>>[];
+    for (final Map<String, dynamic> entry in entries) {
+      try {
+        final Map<String, dynamic>? clean = _redact(entry);
+        if (clean != null) {
+          redacted.add(clean);
+        }
+      } catch (_) {}
+    }
+    return redacted;
   }
 
   void _reapply() {
@@ -195,33 +167,10 @@ class GleapNetworkLogStore {
       return;
     }
 
-    final List<Map<String, dynamic>> redacted = <Map<String, dynamic>>[];
-    try {
-      final List<String> props = _effectivePropsToIgnore;
-      final List<String> blacklist = _effectiveBlacklist;
-      for (final Map<String, dynamic> entry in _entries) {
-        try {
-          final Map<String, dynamic>? clean =
-              GleapNetworkLogRedaction.redactEntry(
-            entry,
-            propsToIgnore: props,
-            blacklist: blacklist,
-          );
-          if (clean != null) {
-            redacted.add(clean);
-          }
-        } catch (_) {
-          // Fail closed: drop any entry that cannot be re-redacted.
-        }
-      }
-      _entries
-        ..clear()
-        ..addAll(redacted);
-    } catch (_) {
-      // Fail closed: never leave unredacted entries buffered for push.
-      _entries.clear();
-    }
-
+    final List<Map<String, dynamic>> redacted = _redactAll(_entries);
+    _entries
+      ..clear()
+      ..addAll(redacted);
     _schedulePush();
   }
 
