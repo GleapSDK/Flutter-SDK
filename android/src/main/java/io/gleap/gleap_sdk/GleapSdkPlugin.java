@@ -380,12 +380,6 @@ public class GleapSdkPlugin implements FlutterPlugin, MethodCallHandler {
                 gleapUserProperties.setCustomData(customData);
             }
         }
-        if (gleapUserProperty.has("lang") && !gleapUserProperty.isNull("lang")) {
-            String lang = gleapUserProperty.optString("lang", "");
-            if (!lang.isEmpty()) {
-                Gleap.getInstance().setLanguage(lang);
-            }
-        }
 
         return gleapUserProperties;
     }

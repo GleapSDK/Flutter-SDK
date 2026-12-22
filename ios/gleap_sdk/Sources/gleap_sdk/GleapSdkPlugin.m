@@ -95,10 +95,6 @@ static GleapUserProperty *GleapBuildUserProperty(NSDictionary *_Nullable propert
   if (customData != nil) {
     userProperty.customData = customData;
   }
-  NSString *lang = GleapStringArg(propertyData[@"lang"]);
-  if (lang != nil && lang.length > 0) {
-    [Gleap setLanguage:lang];
-  }
   return userProperty;
 }
 
