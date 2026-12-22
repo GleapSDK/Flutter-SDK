@@ -1,8 +1,3 @@
-analyzer:
-  exclude:
-    - build/**
-    - android/**
-    - ios/**
 include: package:flutter_lints/flutter.yaml
 
 # The rules below are infos: `flutter analyze --no-fatal-infos` (CI, release.yml) keeps passing on old code, and
