@@ -12,26 +12,107 @@
 
 @end
 
-// Set by stopNetworkLogging, cleared by startNetworkLogging. The native SDK starts network
-// recording when the config enables network logs, so an explicit stop is applied again once the
-// config has loaded. Process-wide like the native SDK's recorder.
-static BOOL gleapNetworkLoggingStoppedByApp = NO;
+// The plugin of the engine that last called initialize: its handlers are installed in the native
+// SDK. Other engines (background isolates, add-to-app) must not clear them when they detach.
+static __weak GleapSdkPlugin *gleapCallbackOwner = nil;
+
+static NSString *_Nullable GleapStringArg(id value) {
+  return [value isKindOfClass:[NSString class]] ? value : nil;
+}
+
+static NSNumber *_Nullable GleapNumberArg(id value) {
+  return [value isKindOfClass:[NSNumber class]] ? value : nil;
+}
+
+static NSDictionary *_Nullable GleapDictionaryArg(id value) {
+  return [value isKindOfClass:[NSDictionary class]] ? value : nil;
+}
+
+static NSArray *_Nullable GleapArrayArg(id value) {
+  return [value isKindOfClass:[NSArray class]] ? value : nil;
+}
+
+static BOOL GleapBoolArg(id value, BOOL defaultValue) {
+  return [value isKindOfClass:[NSNumber class]] ? [value boolValue] : defaultValue;
+}
+
+static NSArray<NSString *> *GleapStringArrayArg(id value) {
+  NSArray *rawArray = GleapArrayArg(value);
+  if (rawArray == nil) {
+    return @[];
+  }
+  NSMutableArray<NSString *> *result = [[NSMutableArray alloc] initWithCapacity:rawArray.count];
+  for (id item in rawArray) {
+    if ([item isKindOfClass:[NSString class]]) {
+      [result addObject:item];
+    }
+  }
+  return result;
+}
+
+static GleapUserProperty *GleapBuildUserProperty(NSDictionary *_Nullable propertyData) {
+  GleapUserProperty *userProperty = [[GleapUserProperty alloc] init];
+  if (propertyData == nil) {
+    return userProperty;
+  }
+  NSString *name = GleapStringArg(propertyData[@"name"]);
+  if (name != nil) {
+    userProperty.name = name;
+  }
+  NSString *email = GleapStringArg(propertyData[@"email"]);
+  if (email != nil) {
+    userProperty.email = email;
+  }
+  NSString *phone = GleapStringArg(propertyData[@"phone"]);
+  if (phone != nil) {
+    userProperty.phone = phone;
+  }
+  NSString *plan = GleapStringArg(propertyData[@"plan"]);
+  if (plan != nil) {
+    userProperty.plan = plan;
+  }
+  NSString *companyName = GleapStringArg(propertyData[@"companyName"]);
+  if (companyName != nil) {
+    userProperty.companyName = companyName;
+  }
+  NSString *companyId = GleapStringArg(propertyData[@"companyId"]);
+  if (companyId != nil) {
+    userProperty.companyId = companyId;
+  }
+  NSString *avatar = GleapStringArg(propertyData[@"avatar"]);
+  if (avatar != nil) {
+    userProperty.avatar = avatar;
+  }
+  NSNumber *value = GleapNumberArg(propertyData[@"value"]);
+  if (value != nil) {
+    userProperty.value = value;
+  }
+  NSNumber *sla = GleapNumberArg(propertyData[@"sla"]);
+  if (sla != nil) {
+    userProperty.sla = sla;
+  }
+  NSDictionary *customData = GleapDictionaryArg(propertyData[@"customData"]);
+  if (customData != nil) {
+    userProperty.customData = customData;
+  }
+  return userProperty;
+}
 
 // The Project ID (formerly the SDK key). Native iOS SDK 19.5.0+ has initializeWithProjectId:
 // (initializeWithToken: is deprecated there); 19.4.0 only has initializeWithToken:, which takes the
 // same value. Looked up at runtime so this builds and runs against both.
 static void GleapInitializeWithProjectId(NSString *projectId) {
-    SEL projectIdSelector = NSSelectorFromString(@"initializeWithProjectId:");
-    if ([Gleap respondsToSelector:projectIdSelector]) {
-        void (*initializeWithProjectId)(id, SEL, NSString *) =
-            (void (*)(id, SEL, NSString *))[Gleap methodForSelector:projectIdSelector];
-        initializeWithProjectId([Gleap class], projectIdSelector, projectId);
-        return;
-    }
-    SEL tokenSelector = NSSelectorFromString(@"initializeWithToken:");
-    void (*initializeWithToken)(id, SEL, NSString *) =
-        (void (*)(id, SEL, NSString *))[Gleap methodForSelector:tokenSelector];
-    initializeWithToken([Gleap class], tokenSelector, projectId);
+  SEL projectIdSelector = NSSelectorFromString(@"initializeWithProjectId:");
+  if ([Gleap respondsToSelector:projectIdSelector]) {
+    void (*initializeWithProjectId)(id, SEL, NSString *) =
+        (void (*)(id, SEL, NSString *))[Gleap methodForSelector:projectIdSelector];
+    initializeWithProjectId([Gleap class], projectIdSelector, projectId);
+    return;
+  }
+  SEL tokenSelector = NSSelectorFromString(@"initializeWithToken:");
+  void (*initializeWithToken)(id, SEL, NSString *) =
+      (void (*)(id, SEL, NSString *))[Gleap methodForSelector:tokenSelector];
+  initializeWithToken([Gleap class], tokenSelector, projectId);
 }
 
 @implementation GleapSdkPlugin
@@ -40,19 +121,37 @@ static void GleapInitializeWithProjectId(NSString *projectId) {
       [FlutterMethodChannel methodChannelWithName:@"gleap_sdk"
                                   binaryMessenger:[registrar messenger]];
   GleapSdkPlugin *instance = [[GleapSdkPlugin alloc] init];
-  instance.methodChannel = channel;
+  @synchronized(instance) {
+    instance.methodChannel = channel;
+  }
   [registrar addMethodCallDelegate:instance channel:channel];
 }
 
-- (void)initSDK {
-  Gleap.sharedInstance.delegate = self;
-  [Gleap setApplicationType:FLUTTER];
+- (FlutterMethodChannel *_Nullable)activeMethodChannel {
+  @synchronized(self) {
+    return self.methodChannel;
+  }
 }
 
-- (void)detachFromEngineForRegistrar:(NSObject<FlutterPluginRegistrar>*)registrar {
+- (void)initSDK {
+  [Gleap setApplicationType:FLUTTER];
+  Gleap.sharedInstance.delegate = self;
+  gleapCallbackOwner = self;
+}
+
+- (void)detachFromEngineForRegistrar:(NSObject<FlutterPluginRegistrar> *)registrar {
   @synchronized(self) {
     self.methodChannel = nil;
   }
+  if (gleapCallbackOwner != self) {
+    return;
+  }
+  gleapCallbackOwner = nil;
+  if (Gleap.sharedInstance.delegate == self) {
+    Gleap.sharedInstance.delegate = nil;
+  }
+  [Gleap setLogFlushHandler:nil];
+  [Gleap setUserJwtProvider:nil];
 }
 
 // Capture requests: before the native SDK collects the logs for a request, Dart hands over the
@@ -62,7 +161,7 @@ static void GleapInitializeWithProjectId(NSString *projectId) {
   __weak typeof(self) weakSelf = self;
   [Gleap setLogFlushHandler:^(void (^done)(void)) {
     dispatch_async(dispatch_get_main_queue(), ^{
-      FlutterMethodChannel *channel = weakSelf.methodChannel;
+      FlutterMethodChannel *channel = [weakSelf activeMethodChannel];
       if (channel == nil) {
         done();
         return;
@@ -81,41 +180,42 @@ static void GleapInitializeWithProjectId(NSString *projectId) {
 }
 
 - (void)feedbackFlowStarted:(NSDictionary *)feedbackAction {
+  __weak typeof(self) weakSelf = self;
   dispatch_async(dispatch_get_main_queue(), ^{
-    if (self.methodChannel != nil) {
-      [self.methodChannel invokeMethod:@"feedbackFlowStarted"
-                            arguments:feedbackAction];
+    FlutterMethodChannel *channel = [weakSelf activeMethodChannel];
+    if (channel != nil) {
+      [channel invokeMethod:@"feedbackFlowStarted"
+                  arguments:feedbackAction];
     }
   });
 }
 
 - (void)feedbackSent:(NSDictionary *)data {
+  __weak typeof(self) weakSelf = self;
   dispatch_async(dispatch_get_main_queue(), ^{
-    if (self.methodChannel != nil) {
-      [self.methodChannel invokeMethod:@"feedbackSent" arguments:data];
+    FlutterMethodChannel *channel = [weakSelf activeMethodChannel];
+    if (channel != nil) {
+      [channel invokeMethod:@"feedbackSent" arguments:data];
     }
   });
 }
 
 - (void)outboundSent:(NSDictionary *)data {
+  __weak typeof(self) weakSelf = self;
   dispatch_async(dispatch_get_main_queue(), ^{
-    if (self.methodChannel != nil) {
-      [self.methodChannel invokeMethod:@"outboundSent" arguments:data];
+    FlutterMethodChannel *channel = [weakSelf activeMethodChannel];
+    if (channel != nil) {
+      [channel invokeMethod:@"outboundSent" arguments:data];
     }
   });
 }
 
-- (void)configLoaded:(NSDictionary *)config {
-  // An explicit stopNetworkLogging wins over the dashboard setting.
-  if (gleapNetworkLoggingStoppedByApp) {
-    [Gleap stopNetworkRecording];
-  }
-}
-
 - (void)initialized {
+  __weak typeof(self) weakSelf = self;
   dispatch_async(dispatch_get_main_queue(), ^{
-    if (self.methodChannel != nil) {
-      [self.methodChannel invokeMethod:@"initialized" arguments:@{}];
+    FlutterMethodChannel *channel = [weakSelf activeMethodChannel];
+    if (channel != nil) {
+      [channel invokeMethod:@"initialized" arguments:@{}];
     }
   });
 }
@@ -123,251 +223,175 @@ static void GleapInitializeWithProjectId(NSString *projectId) {
 // GleapDelegate declares feedbackSendingFailed: with the error data; the SDK never calls a
 // variant without it.
 - (void)feedbackSendingFailed:(NSDictionary *)data {
+  __weak typeof(self) weakSelf = self;
   dispatch_async(dispatch_get_main_queue(), ^{
-    if (self.methodChannel != nil) {
-      [self.methodChannel invokeMethod:@"feedbackSendingFailed" arguments:data ?: @{}];
+    FlutterMethodChannel *channel = [weakSelf activeMethodChannel];
+    if (channel != nil) {
+      [channel invokeMethod:@"feedbackSendingFailed" arguments:data ?: @{}];
     }
   });
 }
 
 - (void)customActionCalled:(NSString *)customAction {
+  NSString *actionName = GleapStringArg(customAction);
+  if (actionName == nil) {
+    return;
+  }
+  __weak typeof(self) weakSelf = self;
   dispatch_async(dispatch_get_main_queue(), ^{
-    if (self.methodChannel != nil) {
-      [self.methodChannel invokeMethod:@"customActionTriggered"
-                            arguments:@{@"name" : customAction}];
+    FlutterMethodChannel *channel = [weakSelf activeMethodChannel];
+    if (channel != nil) {
+      [channel invokeMethod:@"customActionTriggered"
+                  arguments:@{@"name" : actionName}];
     }
   });
 }
 
 - (void)widgetOpened {
+  __weak typeof(self) weakSelf = self;
   dispatch_async(dispatch_get_main_queue(), ^{
-    if (self.methodChannel != nil) {
-      [self.methodChannel invokeMethod:@"widgetOpened" arguments:@{}];
+    FlutterMethodChannel *channel = [weakSelf activeMethodChannel];
+    if (channel != nil) {
+      [channel invokeMethod:@"widgetOpened" arguments:@{}];
     }
   });
 }
 
 - (void)widgetClosed {
+  __weak typeof(self) weakSelf = self;
   dispatch_async(dispatch_get_main_queue(), ^{
-    if (self.methodChannel != nil) {
-      [self.methodChannel invokeMethod:@"widgetClosed" arguments:@{}];
+    FlutterMethodChannel *channel = [weakSelf activeMethodChannel];
+    if (channel != nil) {
+      [channel invokeMethod:@"widgetClosed" arguments:@{}];
     }
   });
 }
 
 - (void)registerPushMessageGroup:(NSString *)pushMessageGroup {
+  __weak typeof(self) weakSelf = self;
   dispatch_async(dispatch_get_main_queue(), ^{
-    if (self.methodChannel != nil) {
-      [self.methodChannel invokeMethod:@"registerPushMessageGroup"
-                            arguments:pushMessageGroup];
+    FlutterMethodChannel *channel = [weakSelf activeMethodChannel];
+    if (channel != nil) {
+      [channel invokeMethod:@"registerPushMessageGroup"
+                  arguments:pushMessageGroup];
     }
   });
 }
 
 - (void)unregisterPushMessageGroup:(NSString *)pushMessageGroup {
+  __weak typeof(self) weakSelf = self;
   dispatch_async(dispatch_get_main_queue(), ^{
-    if (self.methodChannel != nil) {
-      [self.methodChannel invokeMethod:@"unregisterPushMessageGroup"
-                            arguments:pushMessageGroup];
+    FlutterMethodChannel *channel = [weakSelf activeMethodChannel];
+    if (channel != nil) {
+      [channel invokeMethod:@"unregisterPushMessageGroup"
+                  arguments:pushMessageGroup];
     }
   });
 }
 
 - (void)onToolExecution:(NSDictionary *)toolExecution {
+  __weak typeof(self) weakSelf = self;
   dispatch_async(dispatch_get_main_queue(), ^{
-    if (self.methodChannel != nil) {
-      [self.methodChannel invokeMethod:@"toolExecution" arguments:toolExecution];
+    FlutterMethodChannel *channel = [weakSelf activeMethodChannel];
+    if (channel != nil) {
+      [channel invokeMethod:@"toolExecution" arguments:toolExecution];
     }
   });
 }
 
 - (void)notificationCountUpdated:(int)count {
+  __weak typeof(self) weakSelf = self;
   dispatch_async(dispatch_get_main_queue(), ^{
-    if (self.methodChannel != nil) {
-      [self.methodChannel invokeMethod:@"notificationCountUpdated"
-                            arguments:@(count)];
+    FlutterMethodChannel *channel = [weakSelf activeMethodChannel];
+    if (channel != nil) {
+      [channel invokeMethod:@"notificationCountUpdated"
+                  arguments:@(count)];
     }
   });
 }
 
 - (void)bannerHeightChanged:(CGFloat)height {
+  __weak typeof(self) weakSelf = self;
   dispatch_async(dispatch_get_main_queue(), ^{
-    if (self.methodChannel != nil) {
-      [self.methodChannel invokeMethod:@"bannerHeightChanged"
-                            arguments:@(height)];
+    FlutterMethodChannel *channel = [weakSelf activeMethodChannel];
+    if (channel != nil) {
+      [channel invokeMethod:@"bannerHeightChanged"
+                  arguments:@(height)];
     }
   });
 }
 
 - (void)handleMethodCall:(FlutterMethodCall *)call
                   result:(FlutterResult)result {
-  if ([@"initialize" isEqualToString:call.method]) {
+  NSDictionary *arguments = GleapDictionaryArg(call.arguments);
 
+  if ([@"initialize" isEqualToString:call.method]) {
     // The Project ID (formerly the SDK key): projectId, or the former token argument.
-    id projectId = call.arguments[@"projectId"];
-    if (![projectId isKindOfClass:[NSString class]] || [projectId length] == 0) {
-      projectId = call.arguments[@"token"];
+    NSString *projectId = GleapStringArg(arguments[@"projectId"]);
+    if (projectId == nil || projectId.length == 0) {
+      projectId = GleapStringArg(arguments[@"token"]);
     }
-    GleapInitializeWithProjectId(projectId);
+    [self initSDK];
+    if (projectId != nil && projectId.length > 0) {
+      GleapInitializeWithProjectId(projectId);
+    }
     [Gleap trackEvent:@"pageView" withData:@{@"page" : @"MainPage"}];
     [self registerLogFlushHandler];
-
-    dispatch_async(dispatch_get_main_queue(), ^{
-      [self initSDK];
-    });
     result(nil);
   } else if ([@"startFeedbackFlow" isEqualToString:call.method]) {
-    [Gleap startFeedbackFlow:call.arguments[@"action"]
-              showBackButton:[call.arguments[@"showBackButton"] boolValue]];
+    [Gleap startFeedbackFlow:GleapStringArg(arguments[@"action"])
+              showBackButton:GleapBoolArg(arguments[@"showBackButton"], YES)];
     result(nil);
   } else if ([@"sendSilentCrashReport" isEqualToString:call.method]) {
     GleapBugSeverity prio = MEDIUM;
+    NSString *severity = GleapStringArg(arguments[@"severity"]);
 
-    if ([call.arguments[@"severity"] isEqualToString:@"LOW"]) {
+    if ([severity isEqualToString:@"LOW"]) {
       prio = LOW;
-    } else if ([call.arguments[@"severity"] isEqualToString:@"MEDIUM"]) {
+    } else if ([severity isEqualToString:@"MEDIUM"]) {
       prio = MEDIUM;
-    } else if ([call.arguments[@"severity"] isEqualToString:@"HIGH"]) {
+    } else if ([severity isEqualToString:@"HIGH"]) {
       prio = HIGH;
     }
 
-    [Gleap sendSilentCrashReportWith:call.arguments[@"description"]
+    [Gleap sendSilentCrashReportWith:GleapStringArg(arguments[@"description"])
                          andSeverity:prio
-                    andDataExclusion:call.arguments[@"excludeData"]
+                    andDataExclusion:GleapDictionaryArg(arguments[@"excludeData"])
                        andCompletion:^(bool success){
                        }];
 
     result(nil);
-  } else if ([@"identify" isEqualToString:call.method]) {
-    GleapUserProperty *userProperty = [[GleapUserProperty alloc] init];
-    NSDictionary *propertyData = call.arguments[@"userProperties"];
-    if ([propertyData objectForKey:@"name"] != nil) {
-      userProperty.name = [propertyData objectForKey:@"name"];
-    }
-    if ([propertyData objectForKey:@"email"] != nil) {
-      userProperty.email = [propertyData objectForKey:@"email"];
-    }
-    if ([propertyData objectForKey:@"phone"] != nil) {
-      userProperty.phone = [propertyData objectForKey:@"phone"];
-    }
-    if ([propertyData objectForKey:@"plan"] != nil) {
-      userProperty.plan = [propertyData objectForKey:@"plan"];
-    }
-    if ([propertyData objectForKey:@"companyName"] != nil) {
-      userProperty.companyName = [propertyData objectForKey:@"companyName"];
-    }
-    if ([propertyData objectForKey:@"companyId"] != nil) {
-      userProperty.companyId = [propertyData objectForKey:@"companyId"];
-    }
-    if ([propertyData objectForKey:@"avatar"] != nil) {
-      userProperty.avatar = [propertyData objectForKey:@"avatar"];
-    }
-    if ([propertyData objectForKey:@"value"] != nil) {
-      userProperty.value = [propertyData objectForKey:@"value"];
-    }
-    if ([propertyData objectForKey:@"sla"] != nil) {
-      userProperty.sla = [propertyData objectForKey:@"sla"];
-    }
-    if ([propertyData objectForKey:@"customData"] != nil) {
-      userProperty.customData = [propertyData objectForKey:@"customData"];
-    }
-
-    [Gleap identifyContact:call.arguments[@"userId"]
+  } else if ([@"identify" isEqualToString:call.method] ||
+             [@"identifyContact" isEqualToString:call.method]) {
+    GleapUserProperty *userProperty =
+        GleapBuildUserProperty(GleapDictionaryArg(arguments[@"userProperties"]));
+    [Gleap identifyContact:GleapStringArg(arguments[@"userId"])
                    andData:userProperty
-               andUserHash:call.arguments[@"userHash"]];
-    result(nil);
-  } else if ([@"identifyContact" isEqualToString:call.method]) {
-    GleapUserProperty *userProperty = [[GleapUserProperty alloc] init];
-    NSDictionary *propertyData = call.arguments[@"userProperties"];
-    if ([propertyData objectForKey:@"name"] != nil) {
-      userProperty.name = [propertyData objectForKey:@"name"];
-    }
-    if ([propertyData objectForKey:@"email"] != nil) {
-      userProperty.email = [propertyData objectForKey:@"email"];
-    }
-    if ([propertyData objectForKey:@"phone"] != nil) {
-      userProperty.phone = [propertyData objectForKey:@"phone"];
-    }
-    if ([propertyData objectForKey:@"plan"] != nil) {
-      userProperty.plan = [propertyData objectForKey:@"plan"];
-    }
-    if ([propertyData objectForKey:@"companyName"] != nil) {
-      userProperty.companyName = [propertyData objectForKey:@"companyName"];
-    }
-    if ([propertyData objectForKey:@"companyId"] != nil) {
-      userProperty.companyId = [propertyData objectForKey:@"companyId"];
-    }
-    if ([propertyData objectForKey:@"avatar"] != nil) {
-      userProperty.avatar = [propertyData objectForKey:@"avatar"];
-    }
-    if ([propertyData objectForKey:@"value"] != nil) {
-      userProperty.value = [propertyData objectForKey:@"value"];
-    }
-    if ([propertyData objectForKey:@"sla"] != nil) {
-      userProperty.sla = [propertyData objectForKey:@"sla"];
-    }
-    if ([propertyData objectForKey:@"customData"] != nil) {
-      userProperty.customData = [propertyData objectForKey:@"customData"];
-    }
-
-    [Gleap identifyContact:call.arguments[@"userId"]
-                   andData:userProperty
-               andUserHash:call.arguments[@"userHash"]];
+               andUserHash:GleapStringArg(arguments[@"userHash"])];
     result(nil);
   } else if ([@"updateContact" isEqualToString:call.method]) {
-    GleapUserProperty *userProperty = [[GleapUserProperty alloc] init];
-    NSDictionary *propertyData = call.arguments[@"userProperties"];
-    if ([propertyData objectForKey:@"name"] != nil) {
-      userProperty.name = [propertyData objectForKey:@"name"];
-    }
-    if ([propertyData objectForKey:@"email"] != nil) {
-      userProperty.email = [propertyData objectForKey:@"email"];
-    }
-    if ([propertyData objectForKey:@"phone"] != nil) {
-      userProperty.phone = [propertyData objectForKey:@"phone"];
-    }
-    if ([propertyData objectForKey:@"plan"] != nil) {
-      userProperty.plan = [propertyData objectForKey:@"plan"];
-    }
-    if ([propertyData objectForKey:@"companyName"] != nil) {
-      userProperty.companyName = [propertyData objectForKey:@"companyName"];
-    }
-    if ([propertyData objectForKey:@"companyId"] != nil) {
-      userProperty.companyId = [propertyData objectForKey:@"companyId"];
-    }
-    if ([propertyData objectForKey:@"avatar"] != nil) {
-      userProperty.avatar = [propertyData objectForKey:@"avatar"];
-    }
-    if ([propertyData objectForKey:@"value"] != nil) {
-      userProperty.value = [propertyData objectForKey:@"value"];
-    }
-    if ([propertyData objectForKey:@"sla"] != nil) {
-      userProperty.sla = [propertyData objectForKey:@"sla"];
-    }
-    if ([propertyData objectForKey:@"customData"] != nil) {
-      userProperty.customData = [propertyData objectForKey:@"customData"];
-    }
-
+    GleapUserProperty *userProperty =
+        GleapBuildUserProperty(GleapDictionaryArg(arguments[@"userProperties"]));
     [Gleap updateContact:userProperty];
     result(nil);
   } else if ([@"clearIdentity" isEqualToString:call.method]) {
     [Gleap clearIdentity];
     result(nil);
   } else if ([@"setUserJwt" isEqualToString:call.method]) {
-    id token = call.arguments[@"token"];
-    [Gleap setUserJwt:[token isKindOfClass:[NSString class]] ? token : @""];
+    NSString *token = GleapStringArg(arguments[@"token"]);
+    [Gleap setUserJwt:token != nil ? token : @""];
     result(nil);
   } else if ([@"setSessionDuration" isEqualToString:call.method]) {
-    id milliseconds = call.arguments[@"milliseconds"];
-    [Gleap setSessionDuration:[milliseconds isKindOfClass:[NSNumber class]] ? [milliseconds integerValue] : 0];
+    NSNumber *milliseconds = GleapNumberArg(arguments[@"milliseconds"]);
+    [Gleap setSessionDuration:milliseconds != nil ? [milliseconds integerValue] : 0];
     result(nil);
   } else if ([@"setAuthTokens" isEqualToString:call.method]) {
     // A null value arrives as NSNull and removes the token.
-    id tokens = call.arguments[@"tokens"];
-    [Gleap setAuthTokens:[tokens isKindOfClass:[NSDictionary class]] ? tokens : @{}];
+    NSDictionary *tokens = GleapDictionaryArg(arguments[@"tokens"]);
+    [Gleap setAuthTokens:tokens != nil ? tokens : @{}];
     result(nil);
   } else if ([@"setUserJwtProviderEnabled" isEqualToString:call.method]) {
-    if (![call.arguments[@"enabled"] boolValue]) {
+    if (!GleapBoolArg(arguments[@"enabled"], NO)) {
       [Gleap setUserJwtProvider:nil];
       result(nil);
       return;
@@ -377,13 +401,14 @@ static void GleapInitializeWithProjectId(NSString *projectId) {
     __weak typeof(self) weakSelf = self;
     [Gleap setUserJwtProvider:^(void (^completion)(NSString *_Nullable token)) {
       dispatch_async(dispatch_get_main_queue(), ^{
-        if (weakSelf.methodChannel == nil) {
+        FlutterMethodChannel *channel = [weakSelf activeMethodChannel];
+        if (channel == nil) {
           completion(nil);
           return;
         }
-        [weakSelf.methodChannel invokeMethod:@"requestUserJwt"
-                                   arguments:nil
-                                      result:^(id _Nullable channelResult) {
+        [channel invokeMethod:@"requestUserJwt"
+                    arguments:nil
+                       result:^(id _Nullable channelResult) {
           completion([channelResult isKindOfClass:[NSString class]] &&
                              [channelResult length] > 0
                          ? channelResult
@@ -393,39 +418,48 @@ static void GleapInitializeWithProjectId(NSString *projectId) {
     }];
     result(nil);
   } else if ([@"setLanguage" isEqualToString:call.method]) {
-    [Gleap setLanguage:call.arguments[@"language"]];
+    [Gleap setLanguage:GleapStringArg(arguments[@"language"])];
     result(nil);
   } else if ([@"attachCustomData" isEqualToString:call.method]) {
-    [Gleap attachCustomData:call.arguments[@"customData"]];
+    NSDictionary *customData = GleapDictionaryArg(arguments[@"customData"]);
+    if (customData != nil) {
+      [Gleap attachCustomData:customData];
+    }
     result(nil);
   } else if ([@"preFillForm" isEqualToString:call.method]) {
-    [Gleap preFillForm:call.arguments[@"formData"]];
+    NSDictionary *formData = GleapDictionaryArg(arguments[@"formData"]);
+    if (formData != nil) {
+      [Gleap preFillForm:formData];
+    }
     result(nil);
   } else if ([@"setCustomData" isEqualToString:call.method]) {
-    [Gleap setCustomData:call.arguments[@"value"]
-                  forKey:call.arguments[@"key"]];
+    [Gleap setCustomData:GleapStringArg(arguments[@"value"])
+                  forKey:GleapStringArg(arguments[@"key"])];
     result(nil);
   } else if ([@"removeCustomDataForKey" isEqualToString:call.method]) {
-    [Gleap removeCustomDataForKey:call.arguments[@"key"]];
+    [Gleap removeCustomDataForKey:GleapStringArg(arguments[@"key"])];
     result(nil);
   } else if ([@"clearCustomData" isEqualToString:call.method]) {
     [Gleap clearCustomData];
     result(nil);
   } else if ([@"trackEvent" isEqualToString:call.method]) {
-    [Gleap trackEvent:call.arguments[@"name"] withData:call.arguments[@"data"]];
+    [Gleap trackEvent:GleapStringArg(arguments[@"name"])
+             withData:GleapDictionaryArg(arguments[@"data"])];
     result(nil);
   } else if ([@"trackPage" isEqualToString:call.method]) {
-    [Gleap trackEvent:@"pageView"
-             withData:@{@"page" : call.arguments[@"pageName"]}];
+    NSString *pageName = GleapStringArg(arguments[@"pageName"]);
+    if (pageName != nil) {
+      [Gleap trackEvent:@"pageView" withData:@{@"page" : pageName}];
+    }
     result(nil);
   } else if ([@"setActivationMethods" isEqualToString:call.method]) {
-    NSArray *activationMethods = call.arguments[@"activationMethods"];
+    NSArray<NSString *> *activationMethods = GleapStringArrayArg(arguments[@"activationMethods"]);
     NSMutableArray *internalActivationMethods = [[NSMutableArray alloc] init];
-    for (int i = 0; i < activationMethods.count; i++) {
-      if ([[activationMethods objectAtIndex:i] isEqualToString:@"SHAKE"]) {
+    for (NSString *method in activationMethods) {
+      if ([method isEqualToString:@"SHAKE"]) {
         [internalActivationMethods addObject:@(SHAKE)];
       }
-      if ([[activationMethods objectAtIndex:i] isEqualToString:@"SCREENSHOT"]) {
+      if ([method isEqualToString:@"SCREENSHOT"]) {
         [internalActivationMethods addObject:@(SCREENSHOT)];
       }
     }
@@ -433,31 +467,33 @@ static void GleapInitializeWithProjectId(NSString *projectId) {
     [Gleap setActivationMethods:internalActivationMethods];
     result(nil);
   } else if ([@"addAttachment" isEqualToString:call.method]) {
-    NSData *fileData = [[NSData alloc]
-        initWithBase64EncodedString:call.arguments[@"base64file"]
-                            options:0];
-    if (fileData != nil) {
-      [Gleap addAttachmentWithData:fileData
-                           andName:call.arguments[@"fileName"]];
-      result(nil);
-
-    } else {
-      result(nil);
+    NSString *base64file = GleapStringArg(arguments[@"base64file"]);
+    NSString *fileName = GleapStringArg(arguments[@"fileName"]);
+    if (base64file != nil && fileName != nil) {
+      NSString *payload = base64file;
+      if ([base64file hasPrefix:@"data:"]) {
+        NSRange commaRange = [base64file rangeOfString:@","];
+        if (commaRange.location != NSNotFound) {
+          payload = [base64file substringFromIndex:commaRange.location + 1];
+        }
+      }
+      NSData *fileData = [[NSData alloc]
+          initWithBase64EncodedString:payload
+                              options:NSDataBase64DecodingIgnoreUnknownCharacters];
+      if (fileData != nil) {
+        [Gleap addAttachmentWithData:fileData andName:fileName];
+      }
     }
+    result(nil);
   } else if ([@"attachNetworkLogs" isEqualToString:call.method]) {
     // Replaces the network logs attached from Dart (full list every time).
-    id networkLogs = call.arguments[@"networkLogs"];
-    if (![networkLogs isKindOfClass:[NSArray class]]) {
-      networkLogs = @[];
-    }
-    [Gleap attachExternalData:@{@"networkLogs" : networkLogs}];
+    NSArray *networkLogs = GleapArrayArg(arguments[@"networkLogs"]);
+    [Gleap attachExternalData:@{@"networkLogs" : networkLogs ?: @[]}];
     result(nil);
   } else if ([@"startNetworkLogging" isEqualToString:call.method]) {
-    gleapNetworkLoggingStoppedByApp = NO;
     [Gleap startNetworkRecording];
     result(nil);
   } else if ([@"stopNetworkLogging" isEqualToString:call.method]) {
-    gleapNetworkLoggingStoppedByApp = YES;
     [Gleap stopNetworkRecording];
     result(nil);
   } else if ([@"removeAllAttachments" isEqualToString:call.method]) {
@@ -473,25 +509,25 @@ static void GleapInitializeWithProjectId(NSString *projectId) {
     [Gleap close];
     result(nil);
   } else if ([@"setApiUrl" isEqualToString:call.method]) {
-    [Gleap setApiUrl:call.arguments[@"url"]];
+    [Gleap setApiUrl:GleapStringArg(arguments[@"url"])];
     result(nil);
   } else if ([@"setFrameUrl" isEqualToString:call.method]) {
-    [Gleap setFrameUrl:call.arguments[@"url"]];
+    [Gleap setFrameUrl:GleapStringArg(arguments[@"url"])];
     result(nil);
   } else if ([@"setRegion" isEqualToString:call.method]) {
-    [Gleap setRegion:call.arguments[@"region"]];
+    [Gleap setRegion:GleapStringArg(arguments[@"region"])];
     result(nil);
   } else if ([@"setWSApiUrl" isEqualToString:call.method]) {
-    [Gleap setWSApiUrl:call.arguments[@"url"]];
+    [Gleap setWSApiUrl:GleapStringArg(arguments[@"url"])];
     result(nil);
   } else if ([@"setRealtimeHost" isEqualToString:call.method]) {
-    [Gleap setRealtimeHost:call.arguments[@"host"]];
+    [Gleap setRealtimeHost:GleapStringArg(arguments[@"host"])];
     result(nil);
   } else if ([@"setBannerUrl" isEqualToString:call.method]) {
-    [Gleap setBannerUrl:call.arguments[@"url"]];
+    [Gleap setBannerUrl:GleapStringArg(arguments[@"url"])];
     result(nil);
   } else if ([@"setModalUrl" isEqualToString:call.method]) {
-    [Gleap setModalUrl:call.arguments[@"url"]];
+    [Gleap setModalUrl:GleapStringArg(arguments[@"url"])];
     result(nil);
   } else if ([@"getBannerHeight" isEqualToString:call.method]) {
     result(@([Gleap bannerHeight]));
@@ -500,87 +536,87 @@ static void GleapInitializeWithProjectId(NSString *projectId) {
     result(@(isOpened));
   } else if ([@"log" isEqualToString:call.method]) {
     GleapLogLevel logLevel = INFO;
+    NSString *level = GleapStringArg(arguments[@"logLevel"]);
 
-    if ([call.arguments[@"logLevel"] isEqualToString:@"INFO"]) {
+    if ([level isEqualToString:@"INFO"]) {
       logLevel = INFO;
-    } else if ([call.arguments[@"logLevel"] isEqualToString:@"WARNING"]) {
+    } else if ([level isEqualToString:@"WARNING"]) {
       logLevel = WARNING;
-    } else if ([call.arguments[@"logLevel"] isEqualToString:@"ERROR"]) {
+    } else if ([level isEqualToString:@"ERROR"]) {
       logLevel = ERROR;
     }
 
-    [Gleap log:call.arguments[@"message"] withLogLevel:logLevel];
+    [Gleap log:GleapStringArg(arguments[@"message"]) withLogLevel:logLevel];
     result(nil);
   } else if ([@"disableConsoleLog" isEqualToString:call.method]) {
     [Gleap disableConsoleLog];
     result(nil);
   } else if ([@"showFeedbackButton" isEqualToString:call.method]) {
-    [Gleap showFeedbackButton:[call.arguments[@"visible"] boolValue]];
+    [Gleap showFeedbackButton:GleapBoolArg(arguments[@"visible"], YES)];
     result(nil);
   } else if ([@"openChecklists" isEqualToString:call.method]) {
     @try {
-      [Gleap openChecklists:[call.arguments[@"showBackButton"] boolValue]];
+      [Gleap openChecklists:GleapBoolArg(arguments[@"showBackButton"], YES)];
     } @catch (NSException *exception) {
       [Gleap openChecklists];
     }
     result(nil);
   } else if ([@"openChecklist" isEqualToString:call.method]) {
-    [Gleap openChecklist:call.arguments[@"checklistId"]
-        andShowBackButton:[call.arguments[@"showBackButton"] boolValue]];
+    [Gleap openChecklist:GleapStringArg(arguments[@"checklistId"])
+        andShowBackButton:GleapBoolArg(arguments[@"showBackButton"], YES)];
     result(nil);
   } else if ([@"startChecklist" isEqualToString:call.method]) {
-    [Gleap startChecklist:call.arguments[@"outboundId"]
-        andShowBackButton:[call.arguments[@"showBackButton"] boolValue]];
+    [Gleap startChecklist:GleapStringArg(arguments[@"outboundId"])
+        andShowBackButton:GleapBoolArg(arguments[@"showBackButton"], YES)];
     result(nil);
   } else if ([@"openNews" isEqualToString:call.method]) {
     @try {
-      [Gleap openNews:[call.arguments[@"showBackButton"] boolValue]];
+      [Gleap openNews:GleapBoolArg(arguments[@"showBackButton"], YES)];
     } @catch (NSException *exception) {
       [Gleap openNews];
     }
     result(nil);
   } else if ([@"openNewsArticle" isEqualToString:call.method]) {
-    [Gleap openNewsArticle:call.arguments[@"articleId"]
-         andShowBackButton:[call.arguments[@"showBackButton"] boolValue]];
+    [Gleap openNewsArticle:GleapStringArg(arguments[@"articleId"])
+         andShowBackButton:GleapBoolArg(arguments[@"showBackButton"], YES)];
     result(nil);
   } else if ([@"openFeatureRequests" isEqualToString:call.method]) {
     @try {
-      [Gleap openFeatureRequests:[call.arguments[@"showBackButton"] boolValue]];
+      [Gleap openFeatureRequests:GleapBoolArg(arguments[@"showBackButton"], YES)];
     } @catch (NSException *exception) {
       [Gleap openFeatureRequests];
     }
     result(nil);
   } else if ([@"openHelpCenter" isEqualToString:call.method]) {
-    [Gleap openHelpCenter:[call.arguments[@"showBackButton"] boolValue]];
+    [Gleap openHelpCenter:GleapBoolArg(arguments[@"showBackButton"], YES)];
     result(nil);
   } else if ([@"openHelpCenterArticle" isEqualToString:call.method]) {
     @try {
       [Gleap
-          openHelpCenterArticle:call.arguments[@"articleId"]
-              andShowBackButton:[call.arguments[@"showBackButton"] boolValue]];
+          openHelpCenterArticle:GleapStringArg(arguments[@"articleId"])
+              andShowBackButton:GleapBoolArg(arguments[@"showBackButton"], YES)];
     } @catch (NSException *exception) {
     }
     result(nil);
   } else if ([@"askAI" isEqualToString:call.method]) {
     @try {
       [Gleap
-          askAI:call.arguments[@"question"]
-              andShowBackButton:[call.arguments[@"showBackButton"] boolValue]];
+          askAI:GleapStringArg(arguments[@"question"])
+              andShowBackButton:GleapBoolArg(arguments[@"showBackButton"], YES)];
     } @catch (NSException *exception) {
     }
     result(nil);
   } else if ([@"openHelpCenterCollection" isEqualToString:call.method]) {
     @try {
-      [Gleap openHelpCenterCollection:call.arguments[@"collectionId"]
-                    andShowBackButton:[call.arguments[@"showBackButton"]
-                                          boolValue]];
+      [Gleap openHelpCenterCollection:GleapStringArg(arguments[@"collectionId"])
+                    andShowBackButton:GleapBoolArg(arguments[@"showBackButton"], YES)];
     } @catch (NSException *exception) {
     }
     result(nil);
   } else if ([@"searchHelpCenter" isEqualToString:call.method]) {
     @try {
-      [Gleap searchHelpCenter:call.arguments[@"term"]
-            andShowBackButton:[call.arguments[@"showBackButton"] boolValue]];
+      [Gleap searchHelpCenter:GleapStringArg(arguments[@"term"])
+            andShowBackButton:GleapBoolArg(arguments[@"showBackButton"], YES)];
     } @catch (NSException *exception) {
     }
     result(nil);
@@ -592,102 +628,102 @@ static void GleapInitializeWithProjectId(NSString *projectId) {
     result(userIdentity);
   } else if ([@"showSurvey" isEqualToString:call.method]) {
     GleapSurveyFormat surveyFormat = SURVEY;
-    if (call.arguments[@"format"] != nil &&
-        [call.arguments[@"format"] isEqualToString:@"survey_full"]) {
+    NSString *format = GleapStringArg(arguments[@"format"]);
+    if ([format isEqualToString:@"survey_full"]) {
       surveyFormat = SURVEY_FULL;
     }
 
-    [Gleap showSurvey:call.arguments[@"surveyId"] andFormat:surveyFormat];
+    [Gleap showSurvey:GleapStringArg(arguments[@"surveyId"]) andFormat:surveyFormat];
     result(nil);
   } else if ([@"setTags" isEqualToString:call.method]) {
-    [Gleap setTags:call.arguments[@"tags"]];
+    [Gleap setTags:GleapStringArrayArg(arguments[@"tags"])];
     result(nil);
   } else if ([@"setDisableInAppNotifications" isEqualToString:call.method]) {
-    [Gleap setDisableInAppNotifications:[call.arguments[@"disable"] boolValue]];
+    [Gleap setDisableInAppNotifications:GleapBoolArg(arguments[@"disable"], NO)];
     result(nil);
   } else if ([@"setNotificationContainerOffset" isEqualToString:call.method]) {
-    NSNumber *x = call.arguments[@"x"];
-    NSNumber *y = call.arguments[@"y"];
+    NSNumber *x = GleapNumberArg(arguments[@"x"]);
+    NSNumber *y = GleapNumberArg(arguments[@"y"]);
 
     if (x != nil && y != nil) {
-      [Gleap setNotificationContainerOffsetX:[x integerValue] y:[y integerValue]];
+      [Gleap setNotificationContainerOffsetX:[x intValue] y:[y intValue]];
     }
     result(nil);
   } else if ([@"openConversation" isEqualToString:call.method]) {
-    [Gleap openConversation:call.arguments[@"shareToken"]];
+    [Gleap openConversation:GleapStringArg(arguments[@"shareToken"])];
     result(nil);
   } else if ([@"openConversations" isEqualToString:call.method]) {
     [Gleap openConversations];
     result(nil);
   } else if ([@"openProtectedFileFromUrl" isEqualToString:call.method]) {
-    NSString *urlString = call.arguments[@"url"];
+    NSString *urlString = GleapStringArg(arguments[@"url"]);
     NSURL *url = nil;
-    if ([urlString isKindOfClass:[NSString class]]) {
+    if (urlString != nil) {
       url = [NSURL URLWithString:urlString];
     }
     BOOL willOpen = url != nil && [Gleap openProtectedFileFromURL:url];
     result(@(willOpen));
   } else if ([@"handlePushNotification" isEqualToString:call.method]) {
-    [Gleap handlePushNotification:call.arguments[@"data"]];
+    NSDictionary *pushData = GleapDictionaryArg(arguments[@"data"]);
+    if (pushData != nil) {
+      [Gleap handlePushNotification:pushData];
+    }
     result(nil);
   } else if ([@"startBot" isEqualToString:call.method]) {
-    [Gleap startBot:call.arguments[@"botId"]
-        showBackButton:[call.arguments[@"showBackButton"] boolValue]];
+    [Gleap startBot:GleapStringArg(arguments[@"botId"])
+        showBackButton:GleapBoolArg(arguments[@"showBackButton"], YES)];
     result(nil);
   } else if ([@"startClassicForm" isEqualToString:call.method]) {
-    [Gleap startClassicForm:call.arguments[@"formId"]
-             showBackButton:[call.arguments[@"showBackButton"] boolValue]];
+    [Gleap startClassicForm:GleapStringArg(arguments[@"formId"])
+             showBackButton:GleapBoolArg(arguments[@"showBackButton"], YES)];
     result(nil);
   } else if ([@"startConversation" isEqualToString:call.method]) {
-    [Gleap startConversation:[call.arguments[@"showBackButton"] boolValue]];
+    [Gleap startConversation:GleapBoolArg(arguments[@"showBackButton"], YES)];
     result(nil);
   } else if ([@"setNetworkLogsBlacklist" isEqualToString:call.method]) {
-    [Gleap setNetworkLogsBlacklist:call.arguments[@"blacklist"]];
+    [Gleap setNetworkLogsBlacklist:GleapStringArrayArg(arguments[@"blacklist"])];
     result(nil);
   } else if ([@"setNetworkLogPropsToIgnore" isEqualToString:call.method]) {
-    [Gleap
-        setNetworkLogPropsToIgnore:call.arguments[@"networkLogPropsToIgnore"]];
+    [Gleap setNetworkLogPropsToIgnore:GleapStringArrayArg(arguments[@"networkLogPropsToIgnore"])];
     result(nil);
   } else if ([@"setEnvDataPropsToIgnore" isEqualToString:call.method]) {
-    [Gleap setEnvDataPropsToIgnore:call.arguments[@"envDataPropsToIgnore"]];
+    [Gleap setEnvDataPropsToIgnore:GleapStringArrayArg(arguments[@"envDataPropsToIgnore"])];
     result(nil);
   } else if ([@"setDisableEnvData" isEqualToString:call.method]) {
-    [Gleap setDisableEnvData:[call.arguments[@"disable"] boolValue]];
+    [Gleap setDisableEnvData:GleapBoolArg(arguments[@"disable"], NO)];
     result(nil);
   } else if ([@"setColorScheme" isEqualToString:call.method]) {
     // Unset colors arrive as NSNull from the method channel.
-    id lightBackgroundColor = call.arguments[@"lightBackgroundColor"];
-    id darkBackgroundColor = call.arguments[@"darkBackgroundColor"];
-    [Gleap setColorScheme:call.arguments[@"colorScheme"]
-        lightBackgroundColor:[lightBackgroundColor isKindOfClass:[NSString class]]
-                                 ? lightBackgroundColor
-                                 : nil
-         darkBackgroundColor:[darkBackgroundColor isKindOfClass:[NSString class]]
-                                 ? darkBackgroundColor
-                                 : nil];
+    [Gleap setColorScheme:GleapStringArg(arguments[@"colorScheme"])
+        lightBackgroundColor:GleapStringArg(arguments[@"lightBackgroundColor"])
+         darkBackgroundColor:GleapStringArg(arguments[@"darkBackgroundColor"])];
     result(nil);
   } else if ([@"setCaptureEnabled" isEqualToString:call.method]) {
-    [Gleap setCaptureEnabled:[call.arguments[@"enabled"] boolValue]];
+    [Gleap setCaptureEnabled:GleapBoolArg(arguments[@"enabled"], NO)];
     result(nil);
   } else if ([@"setRemoteLogCollectionEnabled" isEqualToString:call.method]) {
-    [Gleap setRemoteLogCollectionEnabled:[call.arguments[@"enabled"] boolValue]];
+    [Gleap setRemoteLogCollectionEnabled:GleapBoolArg(arguments[@"enabled"], NO)];
     result(nil);
   } else if ([@"registerAgentTool" isEqualToString:call.method]) {
-    NSString *toolName = call.arguments[@"name"];
+    NSString *toolName = GleapStringArg(arguments[@"name"]);
+    if (toolName == nil || toolName.length == 0) {
+      result(nil);
+      return;
+    }
     __weak typeof(self) weakSelf = self;
     [Gleap registerAgentTool:toolName
                      handler:^(NSDictionary *params,
                                GleapAgentToolCompletion completion) {
       dispatch_async(dispatch_get_main_queue(), ^{
-        if (weakSelf.methodChannel == nil) {
+        FlutterMethodChannel *channel = [weakSelf activeMethodChannel];
+        if (channel == nil) {
           completion(@"Tool execution failed: bridge error.");
           return;
         }
 
-        [weakSelf.methodChannel
-            invokeMethod:@"agentToolExecution"
-               arguments:@{@"name" : toolName, @"params" : params ?: @{}}
-                  result:^(id _Nullable channelResult) {
+        [channel invokeMethod:@"agentToolExecution"
+                    arguments:@{@"name" : toolName, @"params" : params ?: @{}}
+                       result:^(id _Nullable channelResult) {
           if ([channelResult isKindOfClass:[NSString class]]) {
             completion(channelResult);
           } else {
@@ -698,11 +734,20 @@ static void GleapInitializeWithProjectId(NSString *projectId) {
     }];
     result(nil);
   } else if ([@"setTicketAttribute" isEqualToString:call.method]) {
-    [Gleap setTicketAttributeWithKey:call.arguments[@"key"]
-                               value:call.arguments[@"value"]];
+    NSString *key = GleapStringArg(arguments[@"key"]);
+    if (key != nil) {
+      id value = arguments[@"value"];
+      if (value == [NSNull null]) {
+        value = nil;
+      }
+      [Gleap setTicketAttributeWithKey:key value:value];
+    }
     result(nil);
   } else if ([@"unsetTicketAttribute" isEqualToString:call.method]) {
-    [Gleap unsetTicketAttributeWithKey: call.arguments[@"key"]];
+    NSString *key = GleapStringArg(arguments[@"key"]);
+    if (key != nil) {
+      [Gleap unsetTicketAttributeWithKey:key];
+    }
     result(nil);
   } else if ([@"clearTicketAttributes" isEqualToString:call.method]) {
     [Gleap clearTicketAttributes];

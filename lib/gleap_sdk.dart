@@ -5,7 +5,6 @@ import 'dart:convert';
 import 'dart:io' as io;
 import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:gleap_sdk/helpers/gleap_identity_helper.dart';
 import 'package:gleap_sdk/helpers/gleap_network_log_store.dart';
@@ -16,6 +15,7 @@ import 'package:gleap_sdk/models/gleap_user_property_model/gleap_user_property_m
 export 'package:gleap_sdk/models/gleap_network_log_models/gleap_network_log_model/gleap_network_log_model.dart';
 export 'package:gleap_sdk/models/gleap_network_log_models/gleap_network_request_model/gleap_network_request_model.dart';
 export 'package:gleap_sdk/models/gleap_network_log_models/gleap_network_response_model/gleap_network_response_model.dart';
+export 'package:gleap_sdk/models/gleap_user_property_model/gleap_user_property_model.dart';
 export 'package:gleap_sdk/widgets/gleap_banner_area.dart';
 export 'package:gleap_sdk/helpers/gleap_identity_helper.dart' show GleapUserJwtProvider;
 
@@ -114,8 +114,12 @@ class Gleap {
   static Future<String> _executeAgentTool(dynamic arguments) async {
     String name = '';
     try {
-      name = arguments['name'] ?? '';
-      dynamic params = arguments['params'];
+      if (arguments is! Map<Object?, Object?>) {
+        return 'Tool execution failed: invalid arguments.';
+      }
+      final Object? rawName = arguments['name'];
+      name = rawName is String ? rawName : '';
+      Object? params = arguments['params'];
       if (params is String) {
         try {
           params = json.decode(params);
@@ -127,9 +131,10 @@ class Gleap {
         return "No handler registered for tool '$name' in the app. Register one via Gleap.registerAgentTool('$name', handler).";
       }
 
-      final dynamic handlerResult = await handler(params ?? {});
-      String result =
-          handlerResult is String ? handlerResult : jsonEncode(handlerResult ?? '');
+      final Object? handlerResult = await handler(params ?? <String, dynamic>{});
+      String result = handlerResult is String
+          ? handlerResult
+          : jsonEncode(handlerResult ?? '');
       if (result.isEmpty) {
         result = 'The action completed without returning a result.';
       }
@@ -164,19 +169,15 @@ class Gleap {
         return null;
       }
 
-      if (call.method == 'feedbackWillBeSentCallback') {
-        WidgetsBinding.instance.focusManager.primaryFocus?.unfocus();
-        WidgetsBinding.instance.focusManager.rootScope.requestFocus(
-          FocusNode(),
-        );
-      }
-
-      List<CallbackItem> callbackItem = _callbackItems
+      final Object? rawArgs = call.arguments;
+      final Object? customActionName =
+          rawArgs is Map<Object?, Object?> ? rawArgs['name'] : null;
+      final List<CallbackItem> callbackItem = _callbackItems
           .where(
             (CallbackItem element) =>
                 element.callbackName == call.method ||
                 (call.method == "customActionTriggered" &&
-                    call.arguments["name"] == element.callbackName),
+                    customActionName == element.callbackName),
           )
           .toList();
 
@@ -496,7 +497,7 @@ class Gleap {
   ///
   /// **Params**
   ///
-  /// [gleapUserSession] The updated user data.
+  /// [userProperties] The updated user data.
   ///
   /// **Available Platforms**
   ///
@@ -768,9 +769,9 @@ class Gleap {
   ///
   /// **Params**
   ///
-  /// [key] The value you want to add
+  /// [key] The key of the attribute
   ///
-  /// [value] The key of the attribute
+  /// [value] The value you want to add
   ///
   /// **Available Platforms**
   ///
@@ -847,7 +848,7 @@ class Gleap {
   ///
   /// [callbackHandler] Is called when [actionName] is triggered
   ///
-  /// ** Available Platorms**
+  /// **Available Platforms**
   ///
   /// Android, iOS, Web
   static void registerListener({
@@ -975,9 +976,10 @@ class Gleap {
   /// - Android, iOS and Web: [logNetworkRequest] and [attachNetworkLogs]
   ///   ignore new requests.
   /// - iOS: stops the native recording of NSURLSession requests.
-  /// - Web: the JavaScript SDK's network logger (fetch and XMLHttpRequest)
-  ///   can't be stopped; it keeps logging when the dashboard or
-  ///   [startNetworkLogging] started it.
+  /// - Web: stops the JavaScript SDK's network logger (fetch and
+  ///   XMLHttpRequest) with a JavaScript SDK that has `stopNetworkLogger`;
+  ///   older ones keep logging when the dashboard or [startNetworkLogging]
+  ///   started it.
   ///
   /// Can be called before or after [initialize].
   ///
@@ -1037,7 +1039,7 @@ class Gleap {
   ///
   /// **Params**
   ///
-  /// [trackPage] Name of the page
+  /// [pageName] Name of the page
   ///
   /// **Available Platforms**
   ///
@@ -1059,9 +1061,9 @@ class Gleap {
   ///
   /// **Params**
   ///
-  /// [name] The file name
+  /// [fileName] The file name
   ///
-  /// [file] The file to attach to the bug report
+  /// [base64file] The base64-encoded file to attach to the bug report
   ///
   /// **Available Platforms**
   ///
@@ -1336,13 +1338,13 @@ class Gleap {
       return false;
     }
 
-    return await _channel.invokeMethod('isOpened');
+    return await _channel.invokeMethod<bool>('isOpened') ?? false;
   }
 
   /// ### log
   ///
   /// Custom logs allow you to create logs in the Gleap activity log.
-  /// There are three severnity types available for logs: ERROR, WARNING and INFO.
+  /// There are three severity types available for logs: ERROR, WARNING and INFO.
   ///
   /// **Available Platforms**
   ///
@@ -1369,7 +1371,7 @@ class Gleap {
     );
   }
 
-  /// ### setLogLevel
+  /// ### disableConsoleLog
   ///
   /// It is possible to disable the default collection of console logs by calling the following method prior to the initialization of Gleap.
   ///
@@ -1462,7 +1464,7 @@ class Gleap {
   }) async {
     if (!kIsWeb && !io.Platform.isAndroid && !io.Platform.isIOS) {
       debugPrint(
-        'outboundId is not available for current operating system',
+        'startChecklist is not available for current operating system',
       );
       return;
     }
@@ -1570,7 +1572,7 @@ class Gleap {
   }) async {
     if (!kIsWeb && !io.Platform.isAndroid && !io.Platform.isIOS) {
       debugPrint(
-        'openHelpCenter is not available for current operating system',
+        'openHelpCenterArticle is not available for current operating system',
       );
       return;
     }
@@ -1668,7 +1670,7 @@ class Gleap {
       return false;
     }
 
-    return await _channel.invokeMethod('isUserIdentified');
+    return await _channel.invokeMethod<bool>('isUserIdentified') ?? false;
   }
 
   /// ### getIdentity
@@ -1710,7 +1712,7 @@ class Gleap {
   }) async {
     if (!kIsWeb && !io.Platform.isAndroid && !io.Platform.isIOS) {
       debugPrint(
-        'getIdentity is not available for current operating system',
+        'registerPushMessageGroup is not available for current operating system',
       );
       return;
     }
@@ -1745,7 +1747,7 @@ class Gleap {
   }) async {
     if (!kIsWeb && !io.Platform.isAndroid && !io.Platform.isIOS) {
       debugPrint(
-        'getIdentity is not available for current operating system',
+        'unregisterPushMessageGroup is not available for current operating system',
       );
       return;
     }
@@ -1946,12 +1948,14 @@ class Gleap {
   ///
   /// **Available Platforms**
   ///
-  /// Web, Android, iOS
+  /// Android, iOS
   static Future<void> handlePushNotification({
     required Map<String, dynamic> data,
   }) async {
     if (kIsWeb || (!io.Platform.isAndroid && !io.Platform.isIOS)) {
-      debugPrint('addAttachment is not available for current operating system');
+      debugPrint(
+        'handlePushNotification is not available for current operating system',
+      );
       return;
     }
 
@@ -2259,7 +2263,7 @@ class Gleap {
     });
   }
 
-  /// ### unsetTicketAttribute^
+  /// ### unsetTicketAttribute
   ///
   /// Unsets a ticket attribute
   ///

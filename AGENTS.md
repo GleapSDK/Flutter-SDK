@@ -74,7 +74,7 @@ Everything an app can call or rely on is public: every public name in every libr
 - **The example builds with Flutter 3.41.4 and 3.50:** its Android side is on AGP 9.3.1, Gradle 9.5.0 and Kotlin 2.4.20 with `android.newDsl=false` and `android.builtInKotlin=false` (Flutter 3.50 refuses AGP below 9.1.1). It ships in the package and has no tests (`flutter test` runs `test/` only). With Xcode 27.3, Flutter 3.41.4's `flutter build ios --simulator` fails in `lipo -verify_arch`; use CONTRIBUTING.md's `xcodebuild ... ARCHS=arm64` route.
 - **Seven Dart files are not `dart format`-clean** (`lib/gleap_sdk.dart`, `lib/gleap_sdk_web.dart`, three helpers, two tests). `tool/check_new.sh` leaves them alone; do not reformat them in a feature PR.
 - **`analysis_options.yaml` and `pubspec.yaml` ship in the package.** Never raise a lint severity or turn on a strict mode: old code would fail release.yml's analyze step, and a raised severity also costs pub.dev points (pub.dev's analysis takes over the `errors:` section).
-- `pubspec.yaml`'s `config: enable-swift-package-manager: true` only affects this repo, not apps. `.idea/` and `gleap_sdk.iml` are committed IDE files, and `gleap_sdk.iml` is published.
+- `pubspec.yaml`'s `config: enable-swift-package-manager: true` only affects this repo, not apps. IDE files (`.idea/`, `*.iml`) are ignored and not published.
 
 ## Tests
 

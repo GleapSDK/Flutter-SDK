@@ -82,16 +82,10 @@ class GleapNetworkLogStore {
       return;
     }
 
-    try {
-      _entries.clear();
-      for (final Map<String, dynamic> entry in entries) {
-        final Map<String, dynamic>? redacted = _redact(entry);
-        if (redacted != null) {
-          _entries.add(redacted);
-        }
-      }
-      _trim();
-    } catch (_) {}
+    _entries
+      ..clear()
+      ..addAll(_redactAll(entries));
+    _trim();
 
     await flush();
   }
@@ -151,23 +145,32 @@ class GleapNetworkLogStore {
     );
   }
 
+  // Fails closed: an entry that cannot be redacted is dropped, never kept
+  // as it was.
+  List<Map<String, dynamic>> _redactAll(
+    Iterable<Map<String, dynamic>> entries,
+  ) {
+    final List<Map<String, dynamic>> redacted = <Map<String, dynamic>>[];
+    for (final Map<String, dynamic> entry in entries) {
+      try {
+        final Map<String, dynamic>? clean = _redact(entry);
+        if (clean != null) {
+          redacted.add(clean);
+        }
+      } catch (_) {}
+    }
+    return redacted;
+  }
+
   void _reapply() {
     if (_entries.isEmpty) {
       return;
     }
 
-    try {
-      final List<Map<String, dynamic>> redacted =
-          GleapNetworkLogRedaction.redactEntries(
-        _entries,
-        propsToIgnore: _propsToIgnore,
-        blacklist: _blacklist,
-      );
-      _entries
-        ..clear()
-        ..addAll(redacted);
-    } catch (_) {}
-
+    final List<Map<String, dynamic>> redacted = _redactAll(_entries);
+    _entries
+      ..clear()
+      ..addAll(redacted);
     _schedulePush();
   }
 

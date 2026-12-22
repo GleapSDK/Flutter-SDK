@@ -3,6 +3,10 @@ library gleap;
 
 import 'dart:js_interop';
 
+/// The global `window.Gleap` instance, or `null` when the script is not loaded.
+@JS('window.Gleap')
+external JSAny? get gleapInstance;
+
 @JS('window.Gleap.initialize')
 external void initialize(JSString token);
 
@@ -49,7 +53,8 @@ external void removeCustomData(JSString key);
 @JS('window.Gleap.clearCustomData')
 external void clearCustomData();
 
-@JS('Gleap.registerCustomAction')
+/// Registers a custom action callback on the JavaScript SDK.
+@JS('window.Gleap.registerCustomAction')
 external void registerCustomAction(JSFunction callbackHandler);
 
 @JS('window.Gleap.on')
@@ -110,11 +115,16 @@ external void log(JSString message, JSString? logLevel);
 @JS('window.Gleap.disableConsoleLogOverwrite')
 external void disableConsoleLog();
 
+/// Attaches external network logs (a JS array or JSON string) to the JS SDK.
 @JS('window.Gleap.attachNetworkLogs')
-external void attachNetworkLogs(JSString networkLogs);
+external void attachNetworkLogs(JSAny networkLogs);
 
 @JS('window.Gleap.startNetworkLogger')
 external void startNetworkLogger();
+
+/// Stops the JavaScript SDK's network logger when supported.
+@JS('window.Gleap.stopNetworkLogger')
+external void stopNetworkLogger();
 
 @JS('window.Gleap.showFeedbackButton')
 external void showFeedbackButton(JSBoolean visible);

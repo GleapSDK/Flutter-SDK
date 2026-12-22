@@ -1,13 +1,13 @@
 package io.gleap.gleap_sdk;
 
 import android.app.Application;
+import android.content.Context;
 import android.graphics.Bitmap;
-import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.Base64;
 
 import androidx.annotation.NonNull;
-import androidx.annotation.RequiresApi;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -17,9 +17,10 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.OutputStream;
 import java.util.ArrayList;
-import java.util.Base64;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -40,104 +41,156 @@ import io.gleap.GleapUserJwtProvider;
 import io.gleap.PrefillHelper;
 import io.gleap.SurveyType;
 import io.gleap.callbacks.AiToolExecutedCallback;
-import io.gleap.callbacks.GleapAgentToolHandler;
-import io.gleap.callbacks.GleapAgentToolResultCallback;
-import io.gleap.callbacks.InitializedCallback;
+import io.gleap.callbacks.BannerHeightChangedCallback;
 import io.gleap.callbacks.CustomActionCallback;
 import io.gleap.callbacks.FeedbackFlowStartedCallback;
 import io.gleap.callbacks.FeedbackSendingFailedCallback;
 import io.gleap.callbacks.FeedbackSentCallback;
-import io.gleap.callbacks.OutboundSentCallback;
 import io.gleap.callbacks.GetBitmapCallback;
-import io.gleap.callbacks.BannerHeightChangedCallback;
+import io.gleap.callbacks.GleapAgentToolHandler;
+import io.gleap.callbacks.GleapAgentToolResultCallback;
+import io.gleap.callbacks.InitializedCallback;
 import io.gleap.callbacks.NotificationUnreadCountUpdatedCallback;
+import io.gleap.callbacks.OutboundSentCallback;
 import io.gleap.callbacks.RegisterPushMessageGroupCallback;
 import io.gleap.callbacks.UnRegisterPushMessageGroupCallback;
 import io.gleap.callbacks.WidgetClosedCallback;
 import io.gleap.callbacks.WidgetOpenedCallback;
 
 public class GleapSdkPlugin implements FlutterPlugin, MethodCallHandler {
-    private MethodChannel channel;
+    private volatile MethodChannel channel;
     private static Application application;
-    private FlutterPluginBinding flutterPluginBinding;
-    private Handler uiThreadHandler = new Handler(Looper.getMainLooper());
-    // False once the engine is gone: log flushes are answered right away instead of waiting for Dart.
+    private volatile FlutterPluginBinding flutterPluginBinding;
+    private final Handler uiThreadHandler = new Handler(Looper.getMainLooper());
+    // False once the engine is gone: callbacks and log flushes guard against a detached channel.
     private volatile boolean attachedToEngine = false;
+    // The plugin of the engine that last called initialize: its callbacks are installed in the
+    // native SDK. Other engines (background isolates, add-to-app) must not clear them on detach.
+    private static GleapSdkPlugin callbackOwner;
 
     @Override
     public void onAttachedToEngine(@NonNull FlutterPluginBinding flutterPluginBinding) {
-        channel = new MethodChannel(flutterPluginBinding.getBinaryMessenger(), "gleap_sdk");
-        channel.setMethodCallHandler(this);
-        attachedToEngine = true;
-
-        application = (Application) flutterPluginBinding.getApplicationContext();
+        MethodChannel methodChannel = new MethodChannel(flutterPluginBinding.getBinaryMessenger(), "gleap_sdk");
+        methodChannel.setMethodCallHandler(this);
+        this.channel = methodChannel;
         this.flutterPluginBinding = flutterPluginBinding;
+        this.attachedToEngine = true;
+
+        Context appContext = flutterPluginBinding.getApplicationContext();
+        if (appContext instanceof Application) {
+            application = (Application) appContext;
+        }
     }
 
     private void initCustomAction() {
         Gleap.getInstance().setFeedbackFlowStartedCallback(new FeedbackFlowStartedCallback() {
             @Override
-            public void invoke(String message) {
-                channel.invokeMethod("feedbackFlowStarted", message);
+            public void invoke(final String message) {
+                uiThreadHandler.post(() -> {
+                    final MethodChannel activeChannel = channel;
+                    if (attachedToEngine && activeChannel != null) {
+                        activeChannel.invokeMethod("feedbackFlowStarted", message);
+                    }
+                });
             }
         });
 
         Gleap.getInstance().setWidgetOpenedCallback(new WidgetOpenedCallback() {
             @Override
             public void invoke() {
-                channel.invokeMethod("widgetOpened", null);
+                uiThreadHandler.post(() -> {
+                    final MethodChannel activeChannel = channel;
+                    if (attachedToEngine && activeChannel != null) {
+                        activeChannel.invokeMethod("widgetOpened", null);
+                    }
+                });
             }
         });
 
         Gleap.getInstance().setWidgetClosedCallback(new WidgetClosedCallback() {
             @Override
             public void invoke() {
-                channel.invokeMethod("widgetClosed", null);
+                uiThreadHandler.post(() -> {
+                    final MethodChannel activeChannel = channel;
+                    if (attachedToEngine && activeChannel != null) {
+                        activeChannel.invokeMethod("widgetClosed", null);
+                    }
+                });
             }
         });
 
         Gleap.getInstance().setFeedbackSentCallback(new FeedbackSentCallback() {
             @Override
-            public void invoke(JSONObject jsonObject) {
-                String jsonString = jsonObject.toString();
-                channel.invokeMethod("feedbackSent", jsonString);
+            public void invoke(final JSONObject jsonObject) {
+                final String jsonString = jsonObject != null ? jsonObject.toString() : "{}";
+                uiThreadHandler.post(() -> {
+                    final MethodChannel activeChannel = channel;
+                    if (attachedToEngine && activeChannel != null) {
+                        activeChannel.invokeMethod("feedbackSent", jsonString);
+                    }
+                });
             }
         });
 
         Gleap.getInstance().setOutboundSentCallback(new OutboundSentCallback() {
             @Override
-            public void invoke(JSONObject jsonObject) {
-                String jsonString = jsonObject.toString();
-                channel.invokeMethod("outboundSent", jsonString);
+            public void invoke(final JSONObject jsonObject) {
+                final String jsonString = jsonObject != null ? jsonObject.toString() : "{}";
+                uiThreadHandler.post(() -> {
+                    final MethodChannel activeChannel = channel;
+                    if (attachedToEngine && activeChannel != null) {
+                        activeChannel.invokeMethod("outboundSent", jsonString);
+                    }
+                });
             }
         });
 
         Gleap.getInstance().setFeedbackSendingFailedCallback(new FeedbackSendingFailedCallback() {
             @Override
-            public void invoke(String message) {
-                channel.invokeMethod("feedbackSendingFailed", null);
+            public void invoke(final String message) {
+                uiThreadHandler.post(() -> {
+                    final MethodChannel activeChannel = channel;
+                    if (attachedToEngine && activeChannel != null) {
+                        activeChannel.invokeMethod("feedbackSendingFailed", null);
+                    }
+                });
             }
         });
 
         Gleap.getInstance().setAiToolExecutedCallback(new AiToolExecutedCallback() {
             @Override
-            public void aiToolExecuted(JSONObject jsonObject) {
-                String jsonString = jsonObject.toString();
-                channel.invokeMethod("toolExecution", jsonString);
+            public void aiToolExecuted(final JSONObject jsonObject) {
+                final String jsonString = jsonObject != null ? jsonObject.toString() : "{}";
+                uiThreadHandler.post(() -> {
+                    final MethodChannel activeChannel = channel;
+                    if (attachedToEngine && activeChannel != null) {
+                        activeChannel.invokeMethod("toolExecution", jsonString);
+                    }
+                });
             }
         });
 
         Gleap.getInstance().setRegisterPushMessageGroupCallback(new RegisterPushMessageGroupCallback() {
             @Override
-            public void invoke(String pushMessageGroup) {
-                channel.invokeMethod("registerPushMessageGroup", pushMessageGroup);
+            public void invoke(final String pushMessageGroup) {
+                uiThreadHandler.post(() -> {
+                    final MethodChannel activeChannel = channel;
+                    if (attachedToEngine && activeChannel != null) {
+                        activeChannel.invokeMethod("registerPushMessageGroup", pushMessageGroup);
+                    }
+                });
             }
         });
 
         Gleap.getInstance().setUnRegisterPushMessageGroupCallback(new UnRegisterPushMessageGroupCallback() {
             @Override
-            public void invoke(String pushMessageGroup) {
-                channel.invokeMethod("unregisterPushMessageGroup", pushMessageGroup);
+            public void invoke(final String pushMessageGroup) {
+                uiThreadHandler.post(() -> {
+                    final MethodChannel activeChannel = channel;
+                    if (attachedToEngine && activeChannel != null) {
+                        activeChannel.invokeMethod("unregisterPushMessageGroup", pushMessageGroup);
+                    }
+                });
             }
         });
 
@@ -145,33 +198,49 @@ public class GleapSdkPlugin implements FlutterPlugin, MethodCallHandler {
             @Override
             public void initialized() {
                 uiThreadHandler.post(() -> {
-                    channel.invokeMethod("initialized", null);
+                    final MethodChannel activeChannel = channel;
+                    if (attachedToEngine && activeChannel != null) {
+                        activeChannel.invokeMethod("initialized", null);
+                    }
                 });
             }
         });
-        
+
         Gleap.getInstance().registerCustomAction(new CustomActionCallback() {
             @Override
-            public void invoke(String message, String shareToken) {
+            public void invoke(final String message, final String shareToken) {
                 uiThreadHandler.post(() -> {
-                    Map<String, String> map = new HashMap<>();
-                    map.put("name", message);
-                    channel.invokeMethod("customActionTriggered", map);
+                    final MethodChannel activeChannel = channel;
+                    if (attachedToEngine && activeChannel != null) {
+                        Map<String, String> map = new HashMap<>();
+                        map.put("name", message);
+                        activeChannel.invokeMethod("customActionTriggered", map);
+                    }
                 });
             }
         });
 
         Gleap.getInstance().setNotificationUnreadCountUpdatedCallback(new NotificationUnreadCountUpdatedCallback() {
             @Override
-            public void invoke(int count) {
-                channel.invokeMethod("notificationCountUpdated", count);
+            public void invoke(final int count) {
+                uiThreadHandler.post(() -> {
+                    final MethodChannel activeChannel = channel;
+                    if (attachedToEngine && activeChannel != null) {
+                        activeChannel.invokeMethod("notificationCountUpdated", count);
+                    }
+                });
             }
         });
 
         Gleap.getInstance().setBannerHeightChangedCallback(new BannerHeightChangedCallback() {
             @Override
-            public void invoke(int height) {
-                uiThreadHandler.post(() -> channel.invokeMethod("bannerHeightChanged", height));
+            public void invoke(final int height) {
+                uiThreadHandler.post(() -> {
+                    final MethodChannel activeChannel = channel;
+                    if (attachedToEngine && activeChannel != null) {
+                        activeChannel.invokeMethod("bannerHeightChanged", height);
+                    }
+                });
             }
         });
     }
@@ -180,7 +249,13 @@ public class GleapSdkPlugin implements FlutterPlugin, MethodCallHandler {
         Gleap.getInstance().setBitmapCallback(new GetBitmapCallback() {
             @Override
             public Bitmap getBitmap() {
-                return flutterPluginBinding.getFlutterEngine().getRenderer().getBitmap();
+                final FlutterPluginBinding binding = flutterPluginBinding;
+                if (!attachedToEngine || binding == null
+                        || binding.getFlutterEngine() == null
+                        || binding.getFlutterEngine().getRenderer() == null) {
+                    return null;
+                }
+                return binding.getFlutterEngine().getRenderer().getBitmap();
             }
         });
     }
@@ -238,6 +313,77 @@ public class GleapSdkPlugin implements FlutterPlugin, MethodCallHandler {
         }
     }
 
+    private boolean getBooleanArg(@NonNull MethodCall call, String key, boolean defaultValue) {
+        Object value = call.argument(key);
+        return value instanceof Boolean ? (Boolean) value : defaultValue;
+    }
+
+    private String getStringArg(@NonNull MethodCall call, String key) {
+        Object value = call.argument(key);
+        return value instanceof String ? (String) value : null;
+    }
+
+    private Map<?, ?> getMapArg(@NonNull MethodCall call, String key) {
+        Object value = call.argument(key);
+        return value instanceof Map ? (Map<?, ?>) value : null;
+    }
+
+    private String[] getStringArrayArg(@NonNull MethodCall call, String key) {
+        Object value = call.argument(key);
+        if (!(value instanceof List)) {
+            return new String[0];
+        }
+        List<?> rawList = (List<?>) value;
+        ArrayList<String> items = new ArrayList<>();
+        for (Object item : rawList) {
+            if (item instanceof String) {
+                items.add((String) item);
+            }
+        }
+        return items.toArray(new String[0]);
+    }
+
+    private GleapSessionProperties buildSessionProperties(Map<?, ?> userPropsMap) throws JSONException {
+        JSONObject gleapUserProperty = new JSONObject(userPropsMap);
+        GleapSessionProperties gleapUserProperties = new GleapSessionProperties();
+
+        if (gleapUserProperty.has("email") && !gleapUserProperty.isNull("email")) {
+            gleapUserProperties.setEmail(gleapUserProperty.getString("email"));
+        }
+        if (gleapUserProperty.has("name") && !gleapUserProperty.isNull("name")) {
+            gleapUserProperties.setName(gleapUserProperty.getString("name"));
+        }
+        if (gleapUserProperty.has("phone") && !gleapUserProperty.isNull("phone")) {
+            gleapUserProperties.setPhone(gleapUserProperty.getString("phone"));
+        }
+        if (gleapUserProperty.has("value") && !gleapUserProperty.isNull("value")) {
+            gleapUserProperties.setValue(gleapUserProperty.getDouble("value"));
+        }
+        if (gleapUserProperty.has("sla") && !gleapUserProperty.isNull("sla")) {
+            gleapUserProperties.setSla(gleapUserProperty.getDouble("sla"));
+        }
+        if (gleapUserProperty.has("plan") && !gleapUserProperty.isNull("plan")) {
+            gleapUserProperties.setPlan(gleapUserProperty.getString("plan"));
+        }
+        if (gleapUserProperty.has("companyId") && !gleapUserProperty.isNull("companyId")) {
+            gleapUserProperties.setCompanyId(gleapUserProperty.getString("companyId"));
+        }
+        if (gleapUserProperty.has("companyName") && !gleapUserProperty.isNull("companyName")) {
+            gleapUserProperties.setCompanyName(gleapUserProperty.getString("companyName"));
+        }
+        if (gleapUserProperty.has("avatar") && !gleapUserProperty.isNull("avatar")) {
+            gleapUserProperties.setAvatar(gleapUserProperty.getString("avatar"));
+        }
+        if (gleapUserProperty.has("customData") && !gleapUserProperty.isNull("customData")) {
+            JSONObject customData = gleapUserProperty.optJSONObject("customData");
+            if (customData != null) {
+                gleapUserProperties.setCustomData(customData);
+            }
+        }
+
+        return gleapUserProperties;
+    }
+
     @Override
     public void onMethodCall(@NonNull MethodCall call, @NonNull Result result) {
         switch (call.method) {
@@ -245,11 +391,13 @@ public class GleapSdkPlugin implements FlutterPlugin, MethodCallHandler {
                 Gleap.getInstance().setApplicationType(APPLICATIONTYPE.FLUTTER);
 
                 // The Project ID (formerly the SDK key): projectId, or the former token argument.
-                String projectId = call.argument("projectId");
+                String projectId = getStringArg(call, "projectId");
                 if (projectId == null || projectId.isEmpty()) {
-                    projectId = call.argument("token");
+                    projectId = getStringArg(call, "token");
                 }
-                Gleap.initialize(projectId, application);
+                if (application != null && projectId != null && !projectId.isEmpty()) {
+                    Gleap.initialize(projectId, application);
+                }
 
                 try {
                     JSONObject body = new JSONObject();
@@ -258,6 +406,7 @@ public class GleapSdkPlugin implements FlutterPlugin, MethodCallHandler {
                 } catch (Exception ignore) {
                 }
 
+                callbackOwner = this;
                 initialize();
                 initCustomAction();
                 registerLogFlushHandler();
@@ -266,131 +415,81 @@ public class GleapSdkPlugin implements FlutterPlugin, MethodCallHandler {
                 break;
 
             case "startFeedbackFlow":
-                Gleap.getInstance().startFeedbackFlow(call.argument("action"), ((Boolean) call.argument("showBackButton")));
+                Gleap.getInstance().startFeedbackFlow(
+                        getStringArg(call, "action"),
+                        getBooleanArg(call, "showBackButton", true));
                 result.success(null);
                 break;
 
-            case "sendSilentCrashReport":
+            case "sendSilentCrashReport": {
                 Gleap.SEVERITY severity = Gleap.SEVERITY.MEDIUM;
-                if (call.argument("severity").equals("LOW")) {
+                String severityArg = getStringArg(call, "severity");
+                if ("LOW".equals(severityArg)) {
                     severity = Gleap.SEVERITY.LOW;
-                } else if (call.argument("severity").equals("MEDIUM")) {
+                } else if ("MEDIUM".equals(severityArg)) {
                     severity = Gleap.SEVERITY.MEDIUM;
-                } else if (call.argument("severity").equals("HIGH")) {
+                } else if ("HIGH".equals(severityArg)) {
                     severity = Gleap.SEVERITY.HIGH;
                 }
 
                 try {
-                    if(call.argument("excludeData") != null) {
-                        JSONObject excludeData = new JSONObject((Map) call.argument("excludeData"));
-                        Gleap.getInstance().sendSilentCrashReport((String) call.argument("description"), severity, excludeData);
+                    Map<?, ?> excludeMap = getMapArg(call, "excludeData");
+                    String description = getStringArg(call, "description");
+                    if (excludeMap != null) {
+                        JSONObject excludeData = new JSONObject(excludeMap);
+                        Gleap.getInstance().sendSilentCrashReport(description, severity, excludeData);
                     } else {
-                        Gleap.getInstance().sendSilentCrashReport((String) call.argument("description"), severity);
+                        Gleap.getInstance().sendSilentCrashReport(description, severity);
                     }
-                }catch (Exception ex) {}
+                } catch (Exception ex) {
+                }
 
                 result.success(null);
                 break;
+            }
 
             case "identify":
-            case "identifyContact":
-                if (call.argument("userProperties") != null) {
+            case "identifyContact": {
+                String userId = getStringArg(call, "userId");
+                String userHash = getStringArg(call, "userHash");
+                Map<?, ?> userPropsMap = getMapArg(call, "userProperties");
+                if (userPropsMap != null) {
                     try {
-                        JSONObject gleapUserProperty = new JSONObject((Map) call.argument("userProperties"));
-                        GleapSessionProperties gleapUserProperties = new GleapSessionProperties();
-
-                        if(gleapUserProperty.has("email") && !gleapUserProperty.isNull("email")) {
-                            gleapUserProperties.setEmail(gleapUserProperty.getString("email"));
+                        GleapSessionProperties gleapUserProperties = buildSessionProperties(userPropsMap);
+                        if (userHash != null) {
+                            gleapUserProperties.setHash(userHash);
                         }
-                        if(gleapUserProperty.has("name") && !gleapUserProperty.isNull("name")) {
-                            gleapUserProperties.setName(gleapUserProperty.getString("name"));
-                        }
-                        if(gleapUserProperty.has("phone") && !gleapUserProperty.isNull("phone")) {
-                            gleapUserProperties.setPhone(gleapUserProperty.getString("phone"));
-                        }
-                        if(gleapUserProperty.has("value") && !gleapUserProperty.isNull("value")) {
-                            gleapUserProperties.setValue(gleapUserProperty.getDouble("value"));
-                        }
-                        if (gleapUserProperty.has("sla") && !gleapUserProperty.isNull("sla")) {
-                            gleapUserProperties.setSla(gleapUserProperty.getDouble("sla"));
-                        }
-                        if(gleapUserProperty.has("plan") && !gleapUserProperty.isNull("plan")) {
-                            gleapUserProperties.setPlan(gleapUserProperty.getString("plan"));
-                        }
-                        if(gleapUserProperty.has("companyId") && !gleapUserProperty.isNull("companyId")) {
-                            gleapUserProperties.setCompanyId(gleapUserProperty.getString("companyId"));
-                        }
-                        if(gleapUserProperty.has("companyName") && !gleapUserProperty.isNull("companyName")) {
-                            gleapUserProperties.setCompanyName(gleapUserProperty.getString("companyName"));
-                        }
-                        if(gleapUserProperty.has("avatar") && !gleapUserProperty.isNull("avatar")) {
-                            gleapUserProperties.setAvatar(gleapUserProperty.getString("avatar"));
-                        }
-                        if(gleapUserProperty.has("customData") && !gleapUserProperty.isNull("customData")) {
-                            gleapUserProperties.setCustomData(gleapUserProperty.getJSONObject("customData"));
-                        }
-                        if(call.argument("userHash") != null) {
-                            gleapUserProperties.setHash(call.argument("userHash"));
-                        }
-                        Gleap.getInstance().identifyContact(call.argument("userId"), gleapUserProperties);
-
+                        Gleap.getInstance().identifyContact(userId, gleapUserProperties);
                     } catch (JSONException e) {
                         e.printStackTrace();
                     }
-                } else if (call.argument("userHash") != null) {
+                } else if (userHash != null) {
                     // The user hash (or identity token) also goes along without user properties.
                     GleapSessionProperties gleapUserProperties = new GleapSessionProperties();
-                    gleapUserProperties.setHash(call.argument("userHash"));
-                    Gleap.getInstance().identifyContact(call.argument("userId"), gleapUserProperties);
+                    gleapUserProperties.setHash(userHash);
+                    Gleap.getInstance().identifyContact(userId, gleapUserProperties);
                 } else {
-                    Gleap.getInstance().identifyContact(call.argument("userId"));
+                    Gleap.getInstance().identifyContact(userId);
                 }
 
                 result.success(null);
                 break;
+            }
 
-            case "updateContact":
-                try {
-                    JSONObject gleapUserProperty = new JSONObject((Map) call.argument("userProperties"));
-                    GleapSessionProperties gleapUserProperties = new GleapSessionProperties();
-
-                    if (gleapUserProperty.has("email") && !gleapUserProperty.isNull("email")) {
-                        gleapUserProperties.setEmail(gleapUserProperty.getString("email"));
+            case "updateContact": {
+                Map<?, ?> userPropsMap = getMapArg(call, "userProperties");
+                if (userPropsMap != null) {
+                    try {
+                        GleapSessionProperties gleapUserProperties = buildSessionProperties(userPropsMap);
+                        Gleap.getInstance().updateContact(gleapUserProperties);
+                    } catch (JSONException e) {
+                        e.printStackTrace();
                     }
-                    if (gleapUserProperty.has("name") && !gleapUserProperty.isNull("name")) {
-                        gleapUserProperties.setName(gleapUserProperty.getString("name"));
-                    }
-                    if (gleapUserProperty.has("phone") && !gleapUserProperty.isNull("phone")) {
-                        gleapUserProperties.setPhone(gleapUserProperty.getString("phone"));
-                    }
-                    if (gleapUserProperty.has("value") && !gleapUserProperty.isNull("value")) {
-                        gleapUserProperties.setValue(gleapUserProperty.getDouble("value"));
-                    }
-                    if (gleapUserProperty.has("sla") && !gleapUserProperty.isNull("sla")) {
-                        gleapUserProperties.setSla(gleapUserProperty.getDouble("sla"));
-                    }
-                    if (gleapUserProperty.has("plan") && !gleapUserProperty.isNull("plan")) {
-                        gleapUserProperties.setPlan(gleapUserProperty.getString("plan"));
-                    }
-                    if (gleapUserProperty.has("companyId") && !gleapUserProperty.isNull("companyId")) {
-                        gleapUserProperties.setCompanyId(gleapUserProperty.getString("companyId"));
-                    }
-                    if (gleapUserProperty.has("companyName") && !gleapUserProperty.isNull("companyName")) {
-                        gleapUserProperties.setCompanyName(gleapUserProperty.getString("companyName"));
-                    }
-                    if (gleapUserProperty.has("avatar") && !gleapUserProperty.isNull("avatar")) {
-                        gleapUserProperties.setAvatar(gleapUserProperty.getString("avatar"));
-                    }
-                    if (gleapUserProperty.has("customData") && !gleapUserProperty.isNull("customData")) {
-                        gleapUserProperties.setCustomData(gleapUserProperty.getJSONObject("customData"));
-                    }
-                    Gleap.getInstance().updateContact(gleapUserProperties);
-                } catch (JSONException e) {
-                    e.printStackTrace();
                 }
 
                 result.success(null);
                 break;
+            }
 
             case "clearIdentity":
                 Gleap.getInstance().clearIdentity();
@@ -398,13 +497,14 @@ public class GleapSdkPlugin implements FlutterPlugin, MethodCallHandler {
                 break;
 
             case "setUserJwt":
-                Gleap.getInstance().setUserJwt((String) call.argument("token"));
+                Gleap.getInstance().setUserJwt(getStringArg(call, "token"));
                 result.success(null);
                 break;
 
             case "setSessionDuration": {
-                Number milliseconds = call.argument("milliseconds");
-                Gleap.getInstance().setSessionDuration(milliseconds == null ? 0L : milliseconds.longValue());
+                Object rawMilliseconds = call.argument("milliseconds");
+                long ms = rawMilliseconds instanceof Number ? ((Number) rawMilliseconds).longValue() : 0L;
+                Gleap.getInstance().setSessionDuration(ms);
                 result.success(null);
                 break;
             }
@@ -412,9 +512,9 @@ public class GleapSdkPlugin implements FlutterPlugin, MethodCallHandler {
             case "setAuthTokens": {
                 // A null value removes the token.
                 Map<String, String> tokens = new HashMap<>();
-                Object rawTokens = call.argument("tokens");
-                if (rawTokens instanceof Map) {
-                    for (Map.Entry<?, ?> entry : ((Map<?, ?>) rawTokens).entrySet()) {
+                Map<?, ?> rawTokens = getMapArg(call, "tokens");
+                if (rawTokens != null) {
+                    for (Map.Entry<?, ?> entry : rawTokens.entrySet()) {
                         Object value = entry.getValue();
                         if (entry.getKey() instanceof String && (value == null || value instanceof String)) {
                             tokens.put((String) entry.getKey(), (String) value);
@@ -438,26 +538,31 @@ public class GleapSdkPlugin implements FlutterPlugin, MethodCallHandler {
                             uiThreadHandler.post(new Runnable() {
                                 @Override
                                 public void run() {
-                                    if (channel == null) {
+                                    final MethodChannel activeChannel = channel;
+                                    if (!attachedToEngine || activeChannel == null) {
                                         callback.onToken(null);
                                         return;
                                     }
-                                    channel.invokeMethod("requestUserJwt", null, new MethodChannel.Result() {
-                                        @Override
-                                        public void success(Object token) {
-                                            callback.onToken(token instanceof String && !((String) token).isEmpty() ? (String) token : null);
-                                        }
+                                    try {
+                                        activeChannel.invokeMethod("requestUserJwt", null, new MethodChannel.Result() {
+                                            @Override
+                                            public void success(Object token) {
+                                                callback.onToken(token instanceof String && !((String) token).isEmpty() ? (String) token : null);
+                                            }
 
-                                        @Override
-                                        public void error(String errorCode, String errorMessage, Object errorDetails) {
-                                            callback.onToken(null);
-                                        }
+                                            @Override
+                                            public void error(String errorCode, String errorMessage, Object errorDetails) {
+                                                callback.onToken(null);
+                                            }
 
-                                        @Override
-                                        public void notImplemented() {
-                                            callback.onToken(null);
-                                        }
-                                    });
+                                            @Override
+                                            public void notImplemented() {
+                                                callback.onToken(null);
+                                            }
+                                        });
+                                    } catch (Throwable ex) {
+                                        callback.onToken(null);
+                                    }
                                 }
                             });
                         }
@@ -467,24 +572,27 @@ public class GleapSdkPlugin implements FlutterPlugin, MethodCallHandler {
                 break;
 
             case "setLanguage":
-                Gleap.getInstance().setLanguage((String) call.argument("language"));
+                Gleap.getInstance().setLanguage(getStringArg(call, "language"));
                 result.success(null);
                 break;
 
-            case "attachCustomData":
-                JSONObject json = new JSONObject((Map) call.argument("customData"));
-
-                Gleap.getInstance().attachCustomData(json);
+            case "attachCustomData": {
+                Map<?, ?> customDataMap = getMapArg(call, "customData");
+                if (customDataMap != null) {
+                    JSONObject json = new JSONObject(customDataMap);
+                    Gleap.getInstance().attachCustomData(json);
+                }
                 result.success(null);
                 break;
+            }
 
             case "setCustomData":
-                Gleap.getInstance().setCustomData((String) call.argument("key"), (String) call.argument("value"));
+                Gleap.getInstance().setCustomData(getStringArg(call, "key"), getStringArg(call, "value"));
                 result.success(null);
                 break;
 
             case "removeCustomDataForKey":
-                Gleap.getInstance().removeCustomDataForKey((String) call.argument("key"));
+                Gleap.getInstance().removeCustomDataForKey(getStringArg(call, "key"));
                 result.success(null);
                 break;
 
@@ -495,17 +603,18 @@ public class GleapSdkPlugin implements FlutterPlugin, MethodCallHandler {
 
             case "setActivationMethods":
                 try {
-                    ArrayList<String> activationMethods = call.argument("activationMethods");
+                    String[] activationMethods = getStringArrayArg(call, "activationMethods");
                     ArrayList<GleapActivationMethod> internalActivationMethods = new ArrayList<>();
-                    for (int i = 0; i < activationMethods.size(); i++) {
-                        if (activationMethods.get(i).equalsIgnoreCase("SHAKE")) {
+                    for (String method : activationMethods) {
+                        if ("SHAKE".equalsIgnoreCase(method)) {
                             internalActivationMethods.add(GleapActivationMethod.SHAKE);
                         }
-                        if (activationMethods.get(i).equalsIgnoreCase("SCREENSHOT")) {
+                        if ("SCREENSHOT".equalsIgnoreCase(method)) {
                             internalActivationMethods.add(GleapActivationMethod.SCREENSHOT);
                         }
                     }
-                    Gleap.getInstance().setActivationMethods(internalActivationMethods.toArray(new GleapActivationMethod[internalActivationMethods.size()]));
+                    Gleap.getInstance().setActivationMethods(
+                            internalActivationMethods.toArray(new GleapActivationMethod[0]));
                 } catch (Exception ex) {
                     System.out.println(ex);
                 }
@@ -520,7 +629,7 @@ public class GleapSdkPlugin implements FlutterPlugin, MethodCallHandler {
                 try {
                     Object networkLogs = call.argument("networkLogs");
                     JSONArray networkLogsArray = networkLogs instanceof Collection
-                            ? new JSONArray((Collection) networkLogs)
+                            ? new JSONArray((Collection<?>) networkLogs)
                             : new JSONArray();
                     Gleap.getInstance().attachNetworkLogs(networkLogsArray);
                 } catch (Throwable ex) {
@@ -530,18 +639,22 @@ public class GleapSdkPlugin implements FlutterPlugin, MethodCallHandler {
                 result.success(null);
                 break;
 
-            case "trackEvent":
-                JSONObject data = new JSONObject((Map) call.argument("data"));
-
-                Gleap.getInstance().trackEvent((String) call.argument("name"), data);
+            case "trackEvent": {
+                Map<?, ?> dataMap = getMapArg(call, "data");
+                JSONObject data = dataMap != null ? new JSONObject(dataMap) : new JSONObject();
+                Gleap.getInstance().trackEvent(getStringArg(call, "name"), data);
                 result.success(null);
                 break;
+            }
 
             case "trackPage":
                 try {
-                    JSONObject body = new JSONObject();
-                    body.put("page", (String) call.argument("pageName"));
-                    Gleap.getInstance().trackEvent("pageView", body);
+                    String pageName = getStringArg(call, "pageName");
+                    if (pageName != null) {
+                        JSONObject body = new JSONObject();
+                        body.put("page", pageName);
+                        Gleap.getInstance().trackEvent("pageView", body);
+                    }
                 } catch (Exception ignore) {
                 }
                 result.success(null);
@@ -549,52 +662,74 @@ public class GleapSdkPlugin implements FlutterPlugin, MethodCallHandler {
 
             case "addAttachment":
                 try {
-                    String fileName = call.argument("fileName");
-                    String base64file = call.argument("base64file");
-                    if (checkAllowedEndings(fileName)) {
-                        String[] splittedBase64File = base64file.split(",");
-                        byte[] fileData = null;
-                        if (splittedBase64File.length == 2) {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                                fileData = Base64.getDecoder().decode(splittedBase64File[1]);
-                            }
-                        } else {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                                fileData = Base64.getDecoder().decode(splittedBase64File[0]);
-                            }
-                        }
+                    String rawFileName = getStringArg(call, "fileName");
+                    String base64file = getStringArg(call, "base64file");
+                    if (rawFileName == null || base64file == null || application == null) {
+                        result.success(null);
+                        break;
+                    }
 
-                        if(fileData == null) {
-                            result.success(null);
-                            break;
-                        }
-
-                        String mimetype = extractMimeType(base64file);
-                        String[] splitted = mimetype.split("/");
-                        String fileNameConcated = fileName;
-                        if (splitted.length == 2 && !fileName.contains(".")) {
-                            fileNameConcated += "." + splitted[1];
-                        }
-
-                        File file = new File(application.getCacheDir() + "/" + fileNameConcated);
-                        if (!file.exists()) {
-                            file.createNewFile();
-                        }
-                        try (OutputStream stream = new FileOutputStream(file)) {
-                            stream.write(fileData);
-                        } catch (Exception e) {
-                            e.printStackTrace();
-                        }
-
-                        if (file.exists()) {
-                            Gleap.getInstance().addAttachment(file);
-                        } else {
-                            System.err.println("Gleap: The file is not existing.");
-                        }
-                    } else {
+                    String sanitizedName = sanitizeFileName(rawFileName);
+                    if (sanitizedName == null) {
                         throw new NotSupportedFileTypeException();
                     }
 
+                    String mimetype = extractMimeType(base64file);
+                    String[] splitted = mimetype.split("/");
+                    String fileNameConcated = sanitizedName;
+                    if (splitted.length == 2 && !sanitizedName.contains(".")) {
+                        fileNameConcated += "." + splitted[1];
+                    }
+
+                    if (!checkAllowedEndings(fileNameConcated)) {
+                        throw new NotSupportedFileTypeException();
+                    }
+
+                    String payload = base64file;
+                    if (base64file.startsWith("data:")) {
+                        int commaIndex = base64file.indexOf(',');
+                        if (commaIndex >= 0) {
+                            payload = base64file.substring(commaIndex + 1);
+                        }
+                    }
+
+                    byte[] fileData = Base64.decode(payload, Base64.DEFAULT);
+                    if (fileData == null) {
+                        result.success(null);
+                        break;
+                    }
+
+                    File cacheDir = application.getCacheDir();
+                    if (cacheDir == null) {
+                        result.success(null);
+                        break;
+                    }
+
+                    File file = new File(cacheDir, fileNameConcated);
+                    String canonicalCachePath = cacheDir.getCanonicalPath();
+                    String canonicalFilePath = file.getCanonicalPath();
+                    String cachePrefix = canonicalCachePath.endsWith(File.separator)
+                            ? canonicalCachePath
+                            : canonicalCachePath + File.separator;
+                    if (!canonicalFilePath.startsWith(cachePrefix)) {
+                        result.success(null);
+                        break;
+                    }
+
+                    if (!file.exists()) {
+                        file.createNewFile();
+                    }
+                    try (OutputStream stream = new FileOutputStream(file)) {
+                        stream.write(fileData);
+                    } catch (Exception e) {
+                        e.printStackTrace();
+                    }
+
+                    if (file.exists()) {
+                        Gleap.getInstance().addAttachment(file);
+                    } else {
+                        System.err.println("Gleap: The file is not existing.");
+                    }
                 } catch (Exception e) {
                     e.printStackTrace();
                 }
@@ -615,40 +750,42 @@ public class GleapSdkPlugin implements FlutterPlugin, MethodCallHandler {
                 result.success(null);
                 break;
             case "setApiUrl":
-                Gleap.getInstance().setApiUrl((String) call.argument("url"));
+                Gleap.getInstance().setApiUrl(getStringArg(call, "url"));
                 result.success(null);
                 break;
             case "setFrameUrl":
-                Gleap.getInstance().setFrameUrl((String) call.argument("url"));
+                Gleap.getInstance().setFrameUrl(getStringArg(call, "url"));
                 result.success(null);
                 break;
             case "setRegion":
-                Gleap.getInstance().setRegion((String) call.argument("region"));
+                Gleap.getInstance().setRegion(getStringArg(call, "region"));
                 result.success(null);
                 break;
             case "setWSApiUrl":
-                Gleap.getInstance().setWSApiUrl((String) call.argument("url"));
+                Gleap.getInstance().setWSApiUrl(getStringArg(call, "url"));
                 result.success(null);
                 break;
             case "setRealtimeHost":
-                Gleap.getInstance().setRealtimeHost((String) call.argument("host"));
+                Gleap.getInstance().setRealtimeHost(getStringArg(call, "host"));
                 result.success(null);
                 break;
             case "setBannerUrl":
-                Gleap.getInstance().setBannerUrl((String) call.argument("url"));
+                Gleap.getInstance().setBannerUrl(getStringArg(call, "url"));
                 result.success(null);
                 break;
             case "setModalUrl":
-                Gleap.getInstance().setModalUrl((String) call.argument("url"));
+                Gleap.getInstance().setModalUrl(getStringArg(call, "url"));
                 result.success(null);
                 break;
             case "preFillForm":
-                try{
-                    if(call.argument("formData")!= null) {
-                        JSONObject prefill = new JSONObject((Map) call.argument("formData"));
+                try {
+                    Map<?, ?> formDataMap = getMapArg(call, "formData");
+                    if (formDataMap != null) {
+                        JSONObject prefill = new JSONObject(formDataMap);
                         PrefillHelper.getInstancen().setPrefillData(prefill);
                     }
-                }catch (Exception ex) {}
+                } catch (Exception ex) {
+                }
                 result.success(null);
                 break;
 
@@ -658,24 +795,27 @@ public class GleapSdkPlugin implements FlutterPlugin, MethodCallHandler {
             case "getBannerHeight":
                 result.success(Gleap.getInstance().getBannerHeight());
                 break;
-            case "log":
-                if(call.argument("logLevel") != null) {
+            case "log": {
+                String logLevelArg = getStringArg(call, "logLevel");
+                String message = getStringArg(call, "message");
+                if (logLevelArg != null) {
                     GleapLogLevel logLevel = GleapLogLevel.INFO;
-                    if (call.argument("logLevel").equals("INFO")) {
+                    if ("INFO".equals(logLevelArg)) {
                         logLevel = GleapLogLevel.INFO;
-                    } else if (call.argument("logLevel").equals("WARNING")) {
+                    } else if ("WARNING".equals(logLevelArg)) {
                         logLevel = GleapLogLevel.WARNING;
-                    } else if (call.argument("logLevel").equals("ERROR")) {
+                    } else if ("ERROR".equals(logLevelArg)) {
                         logLevel = GleapLogLevel.ERROR;
                     }
 
-                    Gleap.getInstance().log((String) call.argument("message"), logLevel);
+                    Gleap.getInstance().log(message, logLevel);
                 } else {
-                    Gleap.getInstance().log((String) call.argument("message"));
+                    Gleap.getInstance().log(message);
                 }
 
                 result.success(true);
                 break;
+            }
             case "disableConsoleLog":
                 Gleap.getInstance().disableConsoleLog();
 
@@ -683,81 +823,95 @@ public class GleapSdkPlugin implements FlutterPlugin, MethodCallHandler {
                 break;
 
             case "showFeedbackButton":
-                Gleap.getInstance().showFeedbackButton(((Boolean) call.argument("visible")));
+                Gleap.getInstance().showFeedbackButton(getBooleanArg(call, "visible", true));
 
                 result.success(true);
                 break;
 
             case "openChecklists":
-                Gleap.getInstance().openChecklists(((Boolean) call.argument("showBackButton")));
+                Gleap.getInstance().openChecklists(getBooleanArg(call, "showBackButton", true));
 
                 result.success(true);
                 break;
 
             case "startChecklist":
-                Gleap.getInstance().startChecklist((String) call.argument("outboundId"), ((Boolean) call.argument("showBackButton")));
+                Gleap.getInstance().startChecklist(
+                        getStringArg(call, "outboundId"),
+                        getBooleanArg(call, "showBackButton", true));
 
                 result.success(true);
                 break;
 
             case "openChecklist":
-                Gleap.getInstance().openChecklist((String) call.argument("checklistId"), ((Boolean) call.argument("showBackButton")));
+                Gleap.getInstance().openChecklist(
+                        getStringArg(call, "checklistId"),
+                        getBooleanArg(call, "showBackButton", true));
 
                 result.success(true);
                 break;
 
             case "openNews":
-                Gleap.getInstance().openNews(((Boolean) call.argument("showBackButton")));
+                Gleap.getInstance().openNews(getBooleanArg(call, "showBackButton", true));
 
                 result.success(true);
                 break;
 
             case "openNewsArticle":
-                Gleap.getInstance().openNewsArticle((String) call.argument("articleId"), ((Boolean) call.argument("showBackButton")));
+                Gleap.getInstance().openNewsArticle(
+                        getStringArg(call, "articleId"),
+                        getBooleanArg(call, "showBackButton", true));
 
                 result.success(true);
                 break;
 
             case "openFeatureRequests":
-                Gleap.getInstance().openFeatureRequests(((Boolean) call.argument("showBackButton")));
+                Gleap.getInstance().openFeatureRequests(getBooleanArg(call, "showBackButton", true));
 
                 result.success(true);
                 break;
 
             case "openHelpCenter":
-                Gleap.getInstance().openHelpCenter(((Boolean) call.argument("showBackButton")));
+                Gleap.getInstance().openHelpCenter(getBooleanArg(call, "showBackButton", true));
 
                 result.success(true);
                 break;
 
             case "openHelpCenterArticle":
-                Gleap.getInstance().openHelpCenterArticle((String) call.argument("articleId"), ((Boolean) call.argument("showBackButton")));
+                Gleap.getInstance().openHelpCenterArticle(
+                        getStringArg(call, "articleId"),
+                        getBooleanArg(call, "showBackButton", true));
 
                 result.success(true);
                 break;
 
             case "openHelpCenterCollection":
-                Gleap.getInstance().openHelpCenterCollection((String) call.argument("collectionId"), ((Boolean) call.argument("showBackButton")));
+                Gleap.getInstance().openHelpCenterCollection(
+                        getStringArg(call, "collectionId"),
+                        getBooleanArg(call, "showBackButton", true));
 
                 result.success(true);
                 break;
 
             case "askAI":
-                Gleap.getInstance().askAI((String) call.argument("question"), ((Boolean) call.argument("showBackButton")));
+                Gleap.getInstance().askAI(
+                        getStringArg(call, "question"),
+                        getBooleanArg(call, "showBackButton", true));
 
                 result.success(true);
                 break;
 
             case "searchHelpCenter":
-                Gleap.getInstance().searchHelpCenter((String) call.argument("term"), ((Boolean) call.argument("showBackButton")));
+                Gleap.getInstance().searchHelpCenter(
+                        getStringArg(call, "term"),
+                        getBooleanArg(call, "showBackButton", true));
 
                 result.success(true);
                 break;
 
             case "isUserIdentified":
-               boolean isUserIdentified = Gleap.getInstance().isUserIdentified();
-               result.success(isUserIdentified);
-               break;
+                boolean isUserIdentified = Gleap.getInstance().isUserIdentified();
+                result.success(isUserIdentified);
+                break;
 
             case "getIdentity":
                 try {
@@ -786,39 +940,32 @@ public class GleapSdkPlugin implements FlutterPlugin, MethodCallHandler {
                 }
                 break;
 
-            case "showSurvey":
-                SurveyType surveyFormat;
-                switch ((String) call.argument("format")) {
-                    case "survey_full":
-                        surveyFormat = SurveyType.SURVEY_FULL;
-                        break;
-                    default:
-                        surveyFormat = SurveyType.SURVEY;
-                }
-                Gleap.getInstance().showSurvey((String) call.argument("surveyId"), surveyFormat);
+            case "showSurvey": {
+                String format = getStringArg(call, "format");
+                SurveyType surveyFormat = "survey_full".equals(format)
+                        ? SurveyType.SURVEY_FULL
+                        : SurveyType.SURVEY;
+                Gleap.getInstance().showSurvey(getStringArg(call, "surveyId"), surveyFormat);
                 result.success(true);
                 break;
+            }
 
             case "setTags":
-                String[] tagsArray = new String[((ArrayList<String>) call.argument("tags")).size()];
-
-                for (int i = 0; i < ((ArrayList<String>) call.argument("tags")).size(); i++) {
-                    tagsArray[i] = ((ArrayList<String>) call.argument("tags")).get(i);
-                }
-
-                Gleap.getInstance().setTags(tagsArray);
+                Gleap.getInstance().setTags(getStringArrayArg(call, "tags"));
                 result.success(true);
                 break;
 
             case "setDisableInAppNotifications":
-                Gleap.getInstance().setDisableInAppNotifications((Boolean) call.argument("disable"));
+                Gleap.getInstance().setDisableInAppNotifications(getBooleanArg(call, "disable", false));
                 result.success(true);
                 break;
 
             case "setNotificationContainerOffset":
                 try {
-                    Number x = (Number) call.argument("x");
-                    Number y = (Number) call.argument("y");
+                    Object rawX = call.argument("x");
+                    Object rawY = call.argument("y");
+                    Number x = rawX instanceof Number ? (Number) rawX : null;
+                    Number y = rawY instanceof Number ? (Number) rawY : null;
 
                     if (x != null && y != null) {
                         Gleap.getInstance().setNotificationContainerOffset(x.intValue(), y.intValue());
@@ -830,7 +977,7 @@ public class GleapSdkPlugin implements FlutterPlugin, MethodCallHandler {
                 break;
 
             case "openConversation":
-                Gleap.getInstance().openConversation(call.argument("shareToken"));
+                Gleap.getInstance().openConversation(getStringArg(call, "shareToken"));
                 result.success(true);
                 break;
 
@@ -839,43 +986,48 @@ public class GleapSdkPlugin implements FlutterPlugin, MethodCallHandler {
                 result.success(true);
                 break;
 
-            case "openProtectedFileFromUrl":
-                boolean willOpen = Gleap.getInstance().openProtectedFileFromUrl(call.argument("url"));
+            case "openProtectedFileFromUrl": {
+                String url = getStringArg(call, "url");
+                boolean willOpen = url != null && Gleap.getInstance().openProtectedFileFromUrl(url);
                 result.success(willOpen);
                 break;
+            }
 
             case "handlePushNotification":
                 try {
-                    JSONObject fcmData = new JSONObject((Map) call.argument("data"));
-
-                    Gleap.getInstance().handlePushNotification(fcmData);
-                } catch (Exception ignore) {}
+                    Map<?, ?> pushData = getMapArg(call, "data");
+                    if (pushData != null) {
+                        JSONObject fcmData = new JSONObject(pushData);
+                        Gleap.getInstance().handlePushNotification(fcmData);
+                    }
+                } catch (Exception ignore) {
+                }
 
                 result.success(true);
                 break;
 
             case "startBot":
-                Gleap.getInstance().startBot(call.argument("botId"), call.argument("showBackButton"));
+                Gleap.getInstance().startBot(
+                        getStringArg(call, "botId"),
+                        getBooleanArg(call, "showBackButton", true));
                 result.success(null);
                 break;
 
             case "startClassicForm":
-                Gleap.getInstance().startClassicForm(call.argument("formId"), call.argument("showBackButton"));
+                Gleap.getInstance().startClassicForm(
+                        getStringArg(call, "formId"),
+                        getBooleanArg(call, "showBackButton", true));
                 result.success(null);
                 break;
 
             case "startConversation":
-                Gleap.getInstance().startConversation(call.argument("showBackButton"));
+                Gleap.getInstance().startConversation(getBooleanArg(call, "showBackButton", true));
                 result.success(null);
                 break;
 
             case "setNetworkLogsBlacklist":
                 try {
-                    ArrayList<String> blacklist = call.argument("blacklist");
-                    if (blacklist == null) {
-                        blacklist = new ArrayList<>();
-                    }
-                    Gleap.getInstance().setNetworkLogsBlacklist(blacklist.toArray(new String[0]));
+                    Gleap.getInstance().setNetworkLogsBlacklist(getStringArrayArg(call, "blacklist"));
                 } catch (Exception ex) {
                     System.out.println(ex);
                 }
@@ -884,11 +1036,8 @@ public class GleapSdkPlugin implements FlutterPlugin, MethodCallHandler {
 
             case "setNetworkLogPropsToIgnore":
                 try {
-                    ArrayList<String> propsToIgnore = call.argument("networkLogPropsToIgnore");
-                    if (propsToIgnore == null) {
-                        propsToIgnore = new ArrayList<>();
-                    }
-                    Gleap.getInstance().setNetworkLogPropsToIgnore(propsToIgnore.toArray(new String[0]));
+                    Gleap.getInstance().setNetworkLogPropsToIgnore(
+                            getStringArrayArg(call, "networkLogPropsToIgnore"));
                 } catch (Exception ex) {
                     System.out.println(ex);
                 }
@@ -896,26 +1045,21 @@ public class GleapSdkPlugin implements FlutterPlugin, MethodCallHandler {
                 break;
 
             case "setEnvDataPropsToIgnore":
-                String[] envDataPropsToIgnoreArray = new String[((ArrayList<String>) call.argument("envDataPropsToIgnore")).size()];
-
-                for (int i = 0; i < ((ArrayList<String>) call.argument("envDataPropsToIgnore")).size(); i++) {
-                    envDataPropsToIgnoreArray[i] = ((ArrayList<String>) call.argument("envDataPropsToIgnore")).get(i);
-                }
-
-                Gleap.getInstance().setEnvDataPropsToIgnore(envDataPropsToIgnoreArray);
+                Gleap.getInstance().setEnvDataPropsToIgnore(
+                        getStringArrayArg(call, "envDataPropsToIgnore"));
                 result.success(true);
                 break;
 
             case "setDisableEnvData":
-                Gleap.getInstance().setDisableEnvData((Boolean) call.argument("disable"));
+                Gleap.getInstance().setDisableEnvData(getBooleanArg(call, "disable", false));
                 result.success(true);
                 break;
 
             case "setColorScheme":
                 Gleap.getInstance().setColorScheme(
-                        (String) call.argument("colorScheme"),
-                        (String) call.argument("lightBackgroundColor"),
-                        (String) call.argument("darkBackgroundColor"));
+                        getStringArg(call, "colorScheme"),
+                        getStringArg(call, "lightBackgroundColor"),
+                        getStringArg(call, "darkBackgroundColor"));
                 result.success(true);
                 break;
 
@@ -939,14 +1083,19 @@ public class GleapSdkPlugin implements FlutterPlugin, MethodCallHandler {
 
             case "registerAgentTool":
                 try {
-                    final String toolName = call.argument("name");
+                    final String toolName = getStringArg(call, "name");
+                    if (toolName == null || toolName.isEmpty()) {
+                        result.success(null);
+                        break;
+                    }
                     Gleap.getInstance().registerAgentTool(toolName, new GleapAgentToolHandler() {
                         @Override
-                        public void execute(JSONObject params, final GleapAgentToolResultCallback callback) {
+                        public void execute(final JSONObject params, final GleapAgentToolResultCallback callback) {
                             uiThreadHandler.post(new Runnable() {
                                 @Override
                                 public void run() {
-                                    if (channel == null) {
+                                    final MethodChannel activeChannel = channel;
+                                    if (!attachedToEngine || activeChannel == null) {
                                         callback.onResult("Tool execution failed: bridge error.");
                                         return;
                                     }
@@ -955,22 +1104,26 @@ public class GleapSdkPlugin implements FlutterPlugin, MethodCallHandler {
                                     args.put("name", toolName);
                                     args.put("params", params != null ? params.toString() : "{}");
 
-                                    channel.invokeMethod("agentToolExecution", args, new MethodChannel.Result() {
-                                        @Override
-                                        public void success(Object channelResult) {
-                                            callback.onResult(channelResult);
-                                        }
+                                    try {
+                                        activeChannel.invokeMethod("agentToolExecution", args, new MethodChannel.Result() {
+                                            @Override
+                                            public void success(Object channelResult) {
+                                                callback.onResult(channelResult);
+                                            }
 
-                                        @Override
-                                        public void error(String errorCode, String errorMessage, Object errorDetails) {
-                                            callback.onResult("Tool execution failed: " + errorMessage);
-                                        }
+                                            @Override
+                                            public void error(String errorCode, String errorMessage, Object errorDetails) {
+                                                callback.onResult("Tool execution failed: " + errorMessage);
+                                            }
 
-                                        @Override
-                                        public void notImplemented() {
-                                            callback.onResult("Tool execution failed: bridge error.");
-                                        }
-                                    });
+                                            @Override
+                                            public void notImplemented() {
+                                                callback.onResult("Tool execution failed: bridge error.");
+                                            }
+                                        });
+                                    } catch (Throwable ex) {
+                                        callback.onResult("Tool execution failed: bridge error.");
+                                    }
                                 }
                             });
                         }
@@ -983,12 +1136,12 @@ public class GleapSdkPlugin implements FlutterPlugin, MethodCallHandler {
                 break;
 
             case "setTicketAttribute":
-                Gleap.getInstance().setTicketAttribute(call.argument("key"), call.argument("value"));
+                Gleap.getInstance().setTicketAttribute(getStringArg(call, "key"), call.argument("value"));
                 result.success(null);
                 break;
 
             case "unsetTicketAttribute":
-                Gleap.getInstance().unsetTicketAttribute(call.argument("key"));
+                Gleap.getInstance().unsetTicketAttribute(getStringArg(call, "key"));
                 result.success(null);
                 break;
 
@@ -1005,7 +1158,36 @@ public class GleapSdkPlugin implements FlutterPlugin, MethodCallHandler {
     @Override
     public void onDetachedFromEngine(@NonNull FlutterPluginBinding binding) {
         attachedToEngine = false;
-        channel.setMethodCallHandler(null);
+        final MethodChannel oldChannel = channel;
+        channel = null;
+        flutterPluginBinding = null;
+        if (oldChannel != null) {
+            oldChannel.setMethodCallHandler(null);
+        }
+        if (callbackOwner != this) {
+            return;
+        }
+        callbackOwner = null;
+        try {
+            Gleap gleap = Gleap.getInstance();
+            gleap.setFeedbackFlowStartedCallback(null);
+            gleap.setWidgetOpenedCallback(null);
+            gleap.setWidgetClosedCallback(null);
+            gleap.setFeedbackSentCallback(null);
+            gleap.setOutboundSentCallback(null);
+            gleap.setFeedbackSendingFailedCallback(null);
+            gleap.setAiToolExecutedCallback(null);
+            gleap.setRegisterPushMessageGroupCallback(null);
+            gleap.setUnRegisterPushMessageGroupCallback(null);
+            gleap.setInitializedCallback(null);
+            gleap.registerCustomAction(null);
+            gleap.setNotificationUnreadCountUpdatedCallback(null);
+            gleap.setBannerHeightChangedCallback(null);
+            gleap.setBitmapCallback(null);
+            gleap.setLogFlushHandler(null);
+            gleap.setUserJwtProvider(null);
+        } catch (Throwable ignore) {
+        }
     }
 
     /**
@@ -1017,24 +1199,44 @@ public class GleapSdkPlugin implements FlutterPlugin, MethodCallHandler {
     private String extractMimeType(final String encoded) {
         final Pattern mime = Pattern.compile("^data:([a-zA-Z0-9]+/[a-zA-Z0-9]+).*,.*");
         final Matcher matcher = mime.matcher(encoded);
-        if (!matcher.find())
+        if (!matcher.find()) {
             return "";
-        return matcher.group(1).toLowerCase();
+        }
+        return matcher.group(1).toLowerCase(Locale.ROOT);
+    }
+
+    /**
+     * Strips path separators and rejects empty or traversal-only filenames.
+     */
+    private String sanitizeFileName(String fileName) {
+        if (fileName == null) {
+            return null;
+        }
+        String normalized = fileName.replace('\\', '/');
+        int lastSlash = normalized.lastIndexOf('/');
+        String baseName = lastSlash >= 0 ? normalized.substring(lastSlash + 1) : normalized;
+        baseName = baseName.trim();
+        if (baseName.isEmpty() || ".".equals(baseName) || "..".equals(baseName)) {
+            return null;
+        }
+        return baseName;
     }
 
     private boolean checkAllowedEndings(String fileName) {
-        String[] fileType = fileName.split("\\.");
-        String[] allowedTypes = {"jpeg", "svg", "png", "mp4", "webp", "xml", "plain", "xml", "json"};
-        if (fileType.length <= 1) {
+        if (fileName == null || fileName.isEmpty()) {
             return false;
         }
-        boolean found = false;
+        int lastDot = fileName.lastIndexOf('.');
+        if (lastDot < 0 || lastDot == fileName.length() - 1) {
+            return false;
+        }
+        String extension = fileName.substring(lastDot + 1).toLowerCase(Locale.ROOT);
+        String[] allowedTypes = {"jpg", "jpeg", "svg", "png", "mp4", "webp", "xml", "plain", "json"};
         for (String type : allowedTypes) {
-            if (type.equals(fileType[1])) {
-                found = true;
+            if (type.equals(extension)) {
+                return true;
             }
         }
-
-        return found;
+        return false;
     }
 }

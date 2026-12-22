@@ -1,3 +1,14 @@
+## Unreleased
+Network logs: more credential headers are always masked (`x-api-key`, `api-key`, `x-auth-token`, `x-access-token`, `x-csrf-token`, `x-xsrf-token`, `x-session-token`, `x-amz-security-token`, `api-token` and Gleap's own session headers).
+Network logs: user names and passwords in urls become `***`, and the values of `token`, `access_token`, `id_token`, `refresh_token`, `api_key`, `apikey`, `password`, `secret`, `jwt`, `x-amz-security-token`, `x-amz-signature` and `sig` become `[REDACTED]`, in the query and in the fragment.
+Network logs: ignored props also match the last part of a bracketed name (`user[password]`), blacklist entries match regardless of case, and a JSON body cut at the size limit masks the whole value of an ignored key, objects and arrays included.
+Fix (Android): callbacks from the native SDK reach Dart on the main thread, and a second Flutter engine (a background isolate or add-to-app) that shuts down no longer removes the listeners, the JWT provider and the log hand-over of the app's engine. The same holds on iOS.
+Fix (Android, iOS): missing or null arguments no longer reach the native SDK.
+Fix (Android): `addAttachment` works on Android 7 and older, accepts `.jpg` and upper-case extensions, and a file name can no longer point outside the app's cache folder. iOS accepts a `data:...;base64,` prefix.
+Fix (web): listeners also register when the JavaScript SDK loads after the plugin, and `stopNetworkLogging` also stops the JavaScript SDK's network logger where it has `stopNetworkLogger`.
+`isOpened` and `isUserIdentified` return false instead of throwing when a platform answers nothing.
+`GleapUserProperty` comes with `package:gleap_sdk/gleap_sdk.dart`; the import of its own file keeps working.
+
 ## 19.12.0
 All Gleap SDKs now share one version number; this release follows 19.5.1.
 With the native SDKs 19.12.0 (no Dart changes needed):
