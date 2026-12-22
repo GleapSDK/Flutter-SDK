@@ -1,4 +1,4 @@
-## Unreleased
+## 19.13.0
 Network logs: more credential headers are always masked (`x-api-key`, `api-key`, `x-auth-token`, `x-access-token`, `x-csrf-token`, `x-xsrf-token`, `x-session-token`, `x-amz-security-token`, `api-token` and Gleap's own session headers).
 Network logs: user names and passwords in urls become `***`, and the values of `token`, `access_token`, `id_token`, `refresh_token`, `api_key`, `apikey`, `password`, `secret`, `jwt`, `x-amz-security-token`, `x-amz-signature` and `sig` become `[REDACTED]`, in the query and in the fragment.
 Network logs: ignored props also match the last part of a bracketed name (`user[password]`), blacklist entries match regardless of case, and a JSON body cut at the size limit masks the whole value of an ignored key, objects and arrays included.
@@ -8,6 +8,15 @@ Fix (Android): `addAttachment` works on Android 7 and older, accepts `.jpg` and 
 Fix (web): listeners also register when the JavaScript SDK loads after the plugin, and `stopNetworkLogging` also stops the JavaScript SDK's network logger where it has `stopNetworkLogger`.
 `isOpened` and `isUserIdentified` return false instead of throwing when a platform answers nothing.
 `GleapUserProperty` comes with `package:gleap_sdk/gleap_sdk.dart`; the import of its own file keeps working.
+With the native SDKs 19.13.0:
+Console logs mask passwords, access tokens, API keys, authorization values, JWTs, tokens in URLs and private keys as `[REDACTED]`.
+Fix (iOS): `print` lines reach reports again, also in tickets sent from the Messenger.
+Android: a window with `FLAG_SECURE` is completely black in bug report screenshots, replays and silent crash reports too, so bug reports from such a screen show no content.
+Reports carry more device context (memory, CPU, thermal state, network, orientation, time zone). Android tablets report the device type `tablet` instead of `mobile`; audience rules on the device type see them as tablets.
+The screenshot in a bug form shows the app without the chat button, and screen readers find the button by name.
+Fix (iOS): events tracked before `clearIdentity` are no longer sent with the next user's session, and replays go on after Control Center, an alert or Face ID.
+Updated native iOS dependency to 19.13.0
+Updated native Android dependency to 19.13.0
 
 ## 19.12.0
 All Gleap SDKs now share one version number; this release follows 19.5.1.
