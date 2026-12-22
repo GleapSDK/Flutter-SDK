@@ -7,6 +7,7 @@ Fix (Android, iOS): missing or null arguments no longer reach the native SDK.
 Fix (Android): `addAttachment` works on Android 7 and older, accepts `.jpg` and upper-case extensions, and a file name can no longer point outside the app's cache folder. iOS accepts a `data:...;base64,` prefix.
 Fix (web): listeners also register when the JavaScript SDK loads after the plugin, and `stopNetworkLogging` also stops the JavaScript SDK's network logger where it has `stopNetworkLogger`.
 `isOpened` and `isUserIdentified` return false instead of throwing when a platform answers nothing.
+`GleapUserProperty` comes with `package:gleap_sdk/gleap_sdk.dart`; the import of its own file keeps working.
 
 ## 19.12.0
 All Gleap SDKs now share one version number; this release follows 19.5.1.

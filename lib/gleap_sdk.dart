@@ -15,6 +15,7 @@ import 'package:gleap_sdk/models/gleap_user_property_model/gleap_user_property_m
 export 'package:gleap_sdk/models/gleap_network_log_models/gleap_network_log_model/gleap_network_log_model.dart';
 export 'package:gleap_sdk/models/gleap_network_log_models/gleap_network_request_model/gleap_network_request_model.dart';
 export 'package:gleap_sdk/models/gleap_network_log_models/gleap_network_response_model/gleap_network_response_model.dart';
+export 'package:gleap_sdk/models/gleap_user_property_model/gleap_user_property_model.dart';
 export 'package:gleap_sdk/widgets/gleap_banner_area.dart';
 export 'package:gleap_sdk/helpers/gleap_identity_helper.dart' show GleapUserJwtProvider;
 
