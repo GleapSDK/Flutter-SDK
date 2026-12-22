@@ -17,6 +17,10 @@
 // config has loaded. Process-wide like the native SDK's recorder.
 static BOOL gleapNetworkLoggingStoppedByApp = NO;
 
+// The plugin of the engine that last called initialize: its handlers are installed in the native
+// SDK. Other engines (background isolates, add-to-app) must not clear them when they detach.
+static __weak GleapSdkPlugin *gleapCallbackOwner = nil;
+
 static NSString *_Nullable GleapStringArg(id value) {
   return [value isKindOfClass:[NSString class]] ? value : nil;
 }
@@ -141,12 +145,17 @@ static void GleapInitializeWithProjectId(NSString *projectId) {
 - (void)initSDK {
   [Gleap setApplicationType:FLUTTER];
   Gleap.sharedInstance.delegate = self;
+  gleapCallbackOwner = self;
 }
 
 - (void)detachFromEngineForRegistrar:(NSObject<FlutterPluginRegistrar> *)registrar {
   @synchronized(self) {
     self.methodChannel = nil;
   }
+  if (gleapCallbackOwner != self) {
+    return;
+  }
+  gleapCallbackOwner = nil;
   if (Gleap.sharedInstance.delegate == self) {
     Gleap.sharedInstance.delegate = nil;
   }
@@ -215,22 +224,6 @@ static void GleapInitializeWithProjectId(NSString *projectId) {
   if (gleapNetworkLoggingStoppedByApp) {
     [Gleap stopNetworkRecording];
   }
-  if (![config isKindOfClass:[NSDictionary class]]) {
-    return;
-  }
-  NSArray<NSString *> *propsToIgnore = GleapStringArrayArg(config[@"networkLogPropsToIgnore"]);
-  NSArray<NSString *> *blacklist = GleapStringArrayArg(config[@"networkLogBlacklist"]);
-  NSDictionary *payload = @{
-    @"networkLogPropsToIgnore" : propsToIgnore,
-    @"networkLogBlacklist" : blacklist,
-  };
-  __weak typeof(self) weakSelf = self;
-  dispatch_async(dispatch_get_main_queue(), ^{
-    FlutterMethodChannel *channel = [weakSelf activeMethodChannel];
-    if (channel != nil) {
-      [channel invokeMethod:@"networkLogConfigUpdated" arguments:payload];
-    }
-  });
 }
 
 - (void)initialized {
@@ -384,14 +377,8 @@ static void GleapInitializeWithProjectId(NSString *projectId) {
                        }];
 
     result(nil);
-  } else if ([@"identify" isEqualToString:call.method]) {
-    GleapUserProperty *userProperty =
-        GleapBuildUserProperty(GleapDictionaryArg(arguments[@"userProperties"]));
-    [Gleap identifyContact:GleapStringArg(arguments[@"userId"])
-                   andData:userProperty
-               andUserHash:GleapStringArg(arguments[@"userHash"])];
-    result(nil);
-  } else if ([@"identifyContact" isEqualToString:call.method]) {
+  } else if ([@"identify" isEqualToString:call.method] ||
+             [@"identifyContact" isEqualToString:call.method]) {
     GleapUserProperty *userProperty =
         GleapBuildUserProperty(GleapDictionaryArg(arguments[@"userProperties"]));
     [Gleap identifyContact:GleapStringArg(arguments[@"userId"])

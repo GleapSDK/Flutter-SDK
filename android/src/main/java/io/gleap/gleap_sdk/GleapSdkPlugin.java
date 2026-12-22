@@ -42,7 +42,6 @@ import io.gleap.PrefillHelper;
 import io.gleap.SurveyType;
 import io.gleap.callbacks.AiToolExecutedCallback;
 import io.gleap.callbacks.BannerHeightChangedCallback;
-import io.gleap.callbacks.ConfigLoadedCallback;
 import io.gleap.callbacks.CustomActionCallback;
 import io.gleap.callbacks.FeedbackFlowStartedCallback;
 import io.gleap.callbacks.FeedbackSendingFailedCallback;
@@ -65,6 +64,9 @@ public class GleapSdkPlugin implements FlutterPlugin, MethodCallHandler {
     private final Handler uiThreadHandler = new Handler(Looper.getMainLooper());
     // False once the engine is gone: callbacks and log flushes guard against a detached channel.
     private volatile boolean attachedToEngine = false;
+    // The plugin of the engine that last called initialize: its callbacks are installed in the
+    // native SDK. Other engines (background isolates, add-to-app) must not clear them on detach.
+    private static GleapSdkPlugin callbackOwner;
 
     @Override
     public void onAttachedToEngine(@NonNull FlutterPluginBinding flutterPluginBinding) {
@@ -199,28 +201,6 @@ public class GleapSdkPlugin implements FlutterPlugin, MethodCallHandler {
                     final MethodChannel activeChannel = channel;
                     if (attachedToEngine && activeChannel != null) {
                         activeChannel.invokeMethod("initialized", null);
-                    }
-                });
-            }
-        });
-
-        Gleap.getInstance().setConfigLoadedCallback(new ConfigLoadedCallback() {
-            @Override
-            public void configLoaded(final JSONObject flowConfig) {
-                if (flowConfig == null) {
-                    return;
-                }
-                final ArrayList<String> propsToIgnore =
-                        jsonArrayToStringList(flowConfig.optJSONArray("networkLogPropsToIgnore"));
-                final ArrayList<String> blacklist =
-                        jsonArrayToStringList(flowConfig.optJSONArray("networkLogBlacklist"));
-                final Map<String, Object> payload = new HashMap<>();
-                payload.put("networkLogPropsToIgnore", propsToIgnore);
-                payload.put("networkLogBlacklist", blacklist);
-                uiThreadHandler.post(() -> {
-                    final MethodChannel activeChannel = channel;
-                    if (attachedToEngine && activeChannel != null) {
-                        activeChannel.invokeMethod("networkLogConfigUpdated", payload);
                     }
                 });
             }
@@ -363,22 +343,6 @@ public class GleapSdkPlugin implements FlutterPlugin, MethodCallHandler {
         return items.toArray(new String[0]);
     }
 
-    private ArrayList<String> jsonArrayToStringList(JSONArray array) {
-        ArrayList<String> list = new ArrayList<>();
-        if (array == null) {
-            return list;
-        }
-        for (int i = 0; i < array.length(); i++) {
-            if (!array.isNull(i)) {
-                String value = array.optString(i, null);
-                if (value != null && !value.isEmpty()) {
-                    list.add(value);
-                }
-            }
-        }
-        return list;
-    }
-
     private GleapSessionProperties buildSessionProperties(Map<?, ?> userPropsMap) throws JSONException {
         JSONObject gleapUserProperty = new JSONObject(userPropsMap);
         GleapSessionProperties gleapUserProperties = new GleapSessionProperties();
@@ -448,6 +412,7 @@ public class GleapSdkPlugin implements FlutterPlugin, MethodCallHandler {
                 } catch (Exception ignore) {
                 }
 
+                callbackOwner = this;
                 initialize();
                 initCustomAction();
                 registerLogFlushHandler();
@@ -1205,6 +1170,10 @@ public class GleapSdkPlugin implements FlutterPlugin, MethodCallHandler {
         if (oldChannel != null) {
             oldChannel.setMethodCallHandler(null);
         }
+        if (callbackOwner != this) {
+            return;
+        }
+        callbackOwner = null;
         try {
             Gleap gleap = Gleap.getInstance();
             gleap.setFeedbackFlowStartedCallback(null);
@@ -1217,7 +1186,6 @@ public class GleapSdkPlugin implements FlutterPlugin, MethodCallHandler {
             gleap.setRegisterPushMessageGroupCallback(null);
             gleap.setUnRegisterPushMessageGroupCallback(null);
             gleap.setInitializedCallback(null);
-            gleap.setConfigLoadedCallback(null);
             gleap.registerCustomAction(null);
             gleap.setNotificationUnreadCountUpdatedCallback(null);
             gleap.setBannerHeightChangedCallback(null);

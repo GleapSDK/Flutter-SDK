@@ -5,7 +5,6 @@ import 'dart:convert';
 import 'dart:io' as io;
 import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:gleap_sdk/helpers/gleap_identity_helper.dart';
 import 'package:gleap_sdk/helpers/gleap_network_log_store.dart';
@@ -111,19 +110,6 @@ class Gleap {
     } catch (_) {}
   }
 
-  static void _applyRemoteNetworkLogConfig(Object? arguments) {
-    if (arguments is! Map<Object?, Object?>) {
-      return;
-    }
-
-    final Object? rawProps = arguments['networkLogPropsToIgnore'];
-    final Object? rawBlacklist = arguments['networkLogBlacklist'];
-    _networkLogStore.setRemoteConfig(
-      propsToIgnore: rawProps is Iterable<Object?> ? rawProps : null,
-      blacklist: rawBlacklist is Iterable<Object?> ? rawBlacklist : null,
-    );
-  }
-
   static Future<String> _executeAgentTool(dynamic arguments) async {
     String name = '';
     try {
@@ -180,15 +166,6 @@ class Gleap {
       if (call.method == 'bannerHeightChanged') {
         _setBannerHeight(call.arguments);
         return null;
-      }
-
-      if (call.method == 'networkLogConfigUpdated') {
-        _applyRemoteNetworkLogConfig(call.arguments);
-        return null;
-      }
-
-      if (call.method == 'feedbackWillBeSentCallback') {
-        WidgetsBinding.instance.focusManager.primaryFocus?.unfocus();
       }
 
       final Object? rawArgs = call.arguments;
