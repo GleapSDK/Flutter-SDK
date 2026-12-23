@@ -28,19 +28,6 @@ MaterialApp(
 
 Floating banners still float above the app; `Gleap.bannerHeight` gives the height for custom layouts.
 
-**Flutter v2 support**
-
-If you are using Flutter < v3, please import the gleap_sdk as shown below:
-
-```dart
-dependencies:
-  gleap_sdk:
-    git:
-      url: https://github.com/GleapSDK/Flutter-SDK.git
-      ref: flutter-v2
-
-```
-
 **Android installation**
 
 Android needs no extra setup. If there is a version conflict, add the following to your Android manifest:
